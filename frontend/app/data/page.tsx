@@ -815,6 +815,16 @@ export default function DataPage() {
     });
   };
 
+  const getEffectiveBultoUnits = (item: any): number => {
+    const cleanCode = String(item?.codigo || '').trim();
+    if (cleanCode && bultoDrafts[cleanCode] !== undefined) {
+      const draftParsed = parseInt(String(bultoDrafts[cleanCode]).trim(), 10);
+      return !isNaN(draftParsed) && draftParsed >= 2 ? draftParsed : 0;
+    }
+    const dbUnits = Number(item?.unidades_bulto) || 0;
+    return dbUnits >= 2 ? dbUnits : 0;
+  };
+
   const handleSaveBulto = async (codigo: string, rawValue: string) => {
     const cleanCode = String(codigo || '').trim();
     if (!cleanCode) return;
@@ -822,6 +832,18 @@ export default function DataPage() {
     const trimmed = String(rawValue ?? '').trim();
     const parsed = trimmed === '' ? null : parseInt(trimmed, 10);
     const nextValue = parsed !== null && !isNaN(parsed) && parsed >= 2 ? parsed : null;
+
+    const previousData = [...data];
+    setData(prev =>
+      prev.map(item =>
+        String(item.codigo || '').trim() === cleanCode
+          ? { ...item, unidades_bulto: nextValue }
+          : item
+      )
+    );
+    if (nextValue !== null && nextValue >= 2) {
+      setPosterMode('box');
+    }
 
     setSavingBultoCode(cleanCode);
     try {
@@ -834,13 +856,6 @@ export default function DataPage() {
         const errText = await res.text();
         throw new Error(errText || `HTTP ${res.status}`);
       }
-      setData(prev =>
-        prev.map(item =>
-          String(item.codigo || '').trim() === cleanCode
-            ? { ...item, unidades_bulto: nextValue }
-            : item
-        )
-      );
       setBultoDrafts(prev => {
         const copy = { ...prev };
         delete copy[cleanCode];
@@ -851,6 +866,7 @@ export default function DataPage() {
         setSavedBultoCode(curr => (curr === cleanCode ? null : curr));
       }, 1500);
     } catch (e: any) {
+      setData(previousData);
       alert(`No se pudo guardar la cantidad del bulto: ${e.message}`);
     } finally {
       setSavingBultoCode(curr => (curr === cleanCode ? null : curr));
@@ -872,7 +888,7 @@ export default function DataPage() {
           ? manualUnitVal
           : calculateFinalPrice(item.precio_fidelizado, item.combo);
       const isLlevandoCombo = (item.combo || '').toLowerCase().includes('llevando');
-      const bultoUnits = Number(item.unidades_bulto) || 0;
+      const bultoUnits = getEffectiveBultoUnits(item);
 
       if (mode === 'box' && bultoUnits >= 2) {
         const boxInfo = calculateBoxPricing(
@@ -933,7 +949,17 @@ export default function DataPage() {
   };
 
   const handlePreviewPosters = (overrideMode?: 'unit' | 'box') => {
-    const mode = overrideMode || posterMode;
+    let mode: 'unit' | 'box';
+    if (overrideMode) {
+      mode = overrideMode;
+      setPosterMode(overrideMode);
+    } else {
+      const hasBoxSelected = data.some(item => selectedIds.has(item.id) && getEffectiveBultoUnits(item) >= 2);
+      mode = hasBoxSelected ? 'box' : posterMode;
+      if (hasBoxSelected && posterMode !== 'box') {
+        setPosterMode('box');
+      }
+    }
     const { items: uniqueItems, boxCount, unitCount } = buildPosterItems(mode);
     setPreviewSummary({ boxCount, unitCount });
     const url = generatePosters(uniqueItems, true) as string
@@ -1202,39 +1228,45 @@ export default function DataPage() {
             </div>
           </div>
 
-          {selectedIds.size > 0 && (
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setPosterMode('unit')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
-                    posterMode === 'unit' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+          {selectedIds.size > 0 && (() => {
+            const hasSelectedWithBulto = data.some(item => selectedIds.has(item.id) && getEffectiveBultoUnits(item) >= 2);
+            const showBoxTag = hasSelectedWithBulto && posterMode === 'box';
+            return (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPosterMode('unit')}
+                    className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                      posterMode === 'unit' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Unitario
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPosterMode('box')}
+                    className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                      posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                    title="Generar cartelería de bulto cerrado (CAJA) para productos con unidades por caja cargadas"
+                  >
+                    CAJA / Bulto
+                  </button>
+                </div>
+                <button 
+                  onClick={() => handlePreviewPosters()}
+                  className="btn-primary px-6 py-3 bg-red-600 hover:bg-red-500 shadow-lg shadow-red-900/40 animate-bounce-subtle"
                 >
-                  Unitario
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPosterMode('box')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
-                    posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                  title="Generar cartelería de bulto cerrado (CAJA) para productos con unidades por caja cargadas"
-                >
-                  CAJA / Bulto
+                  <Printer size={20} />
+                  <span className="hidden sm:inline">
+                    Previsualizar {selectedIds.size} Carteles{showBoxTag ? ' (CAJA)' : ''}
+                  </span>
+                  <span className="sm:hidden">Preview ({selectedIds.size})</span>
                 </button>
               </div>
-              <button 
-                onClick={() => handlePreviewPosters()}
-                className="btn-primary px-6 py-3 bg-red-600 hover:bg-red-500 shadow-lg shadow-red-900/40 animate-bounce-subtle"
-              >
-                <Printer size={20} />
-                <span className="hidden sm:inline">Previsualizar {selectedIds.size} Carteles</span>
-                <span className="sm:hidden">Preview ({selectedIds.size})</span>
-              </button>
-            </div>
-          )}
+            );
+          })()}
         </header>
 
         <div className="flex flex-col lg:flex-row gap-6">
@@ -2525,14 +2557,15 @@ export default function DataPage() {
                         ? manualFinalVal
                         : calculateFinalPrice(row.precio_fidelizado, row.combo);
                       const selectedPromo = PROMOS.find(p => p.id === selectedPromoId);
-                      const bultoUnits = Number(row.unidades_bulto) || 0;
+                      const bultoUnits = getEffectiveBultoUnits(row);
                       const boxInfo = bultoUnits >= 2
                         ? calculateBoxPricing(row.precio_fidelizado, row.combo, bultoUnits, manualFinalVal, selectedPromo)
                         : null;
                       const cleanCode = String(row.codigo || '').trim();
+                      const rawSavedBulto = Number(row.unidades_bulto) || 0;
                       const draftBultoValue = bultoDrafts[cleanCode] !== undefined
                         ? bultoDrafts[cleanCode]
-                        : (bultoUnits >= 2 ? String(bultoUnits) : '');
+                        : (rawSavedBulto >= 2 ? String(rawSavedBulto) : '');
                       const isSelected = selectedIds.has(row.id);
                       const outOfStock = row.stock <= 0;
                       const isEditing = editingId === row.id;

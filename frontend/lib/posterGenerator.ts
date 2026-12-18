@@ -287,30 +287,39 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     }
 
     if (isBoxPoster && item.boxUnits) {
-      // --- BOX MODE: MAIN GIGANTIC BOX PRICE ---
+      // --- BOX MODE: CLEAR BOX LABEL + MAIN GIGANTIC BOX PRICE ---
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.text(`PRECIO CAJA CERRADA · ${item.boxUnits} UNIDADES`, PAGE_CENTER, 135, { align: 'center' });
+
       const boxDisplayPrice = hasCashback
         ? (item.boxFinalPrice ?? item.cashbackPrice ?? 0)
         : (item.boxOfferPrice ?? item.precioFinal);
       const priceFull = formatArAmount(boxDisplayPrice);
-      const maxBoxFontSize = priceFull.length >= 6 ? 175 : 195;
-      let fontSize = maxBoxFontSize;
+      let fontSize = priceFull.length >= 6 ? 135 : 150;
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(fontSize);
-      let priceWidth = doc.getTextWidth(priceFull);
-      while (priceWidth > 145 && fontSize > 70) {
+
+      const measureGroup = (fs: number) => {
+        const sSize = Math.max(34, Math.round(fs * 0.42));
+        doc.setFontSize(sSize);
+        const dW = doc.getTextWidth('$');
+        doc.setFontSize(fs);
+        const pW = doc.getTextWidth(priceFull);
+        return { sSize, dW, pW, totalW: dW + 4 + pW };
+      };
+
+      let dims = measureGroup(fontSize);
+      while (dims.totalW > 175 && fontSize > 65) {
         fontSize -= 5;
-        doc.setFontSize(fontSize);
-        priceWidth = doc.getTextWidth(priceFull);
+        dims = measureGroup(fontSize);
       }
-      const priceBaselineY = 172;
-      const symSize = Math.max(36, Math.round(fontSize * 0.42));
-      doc.setFontSize(symSize);
-      const dollarW = doc.getTextWidth('$');
-      const totalGroupW = dollarW + 4 + priceWidth;
-      const groupStartX = PAGE_CENTER - (totalGroupW / 2);
+
+      const priceBaselineY = 173;
+      const groupStartX = PAGE_CENTER - (dims.totalW / 2);
+      doc.setFontSize(dims.sSize);
       doc.text('$', groupStartX, priceBaselineY - 4);
       doc.setFontSize(fontSize);
-      doc.text(priceFull, groupStartX + dollarW + 4, priceBaselineY);
+      doc.text(priceFull, groupStartX + dims.dW + 4, priceBaselineY);
 
       // --- HIGHLIGHTED FINAL UNIT PRICE BAND ---
       const unitFinalVal = item.boxUnitFinalPrice ?? (boxDisplayPrice / item.boxUnits);
