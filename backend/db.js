@@ -105,9 +105,11 @@ module.exports = {
         ca.*,
         ci.price_amount AS catalog_price,
         ci.current_quantity AS catalog_stock,
-        ci.loyalty_description AS catalog_desc
+        ci.loyalty_description AS catalog_desc,
+        pb.unidades_bulto AS unidades_bulto
       FROM commercial_actions ca
       LEFT JOIN catalog_items ci ON ci.item_id = TRIM(ca.codigo)
+      LEFT JOIN product_bultos pb ON pb.codigo = TRIM(ca.codigo)
       WHERE ca.extraction_id = $1
       ORDER BY ca.id ASC
     `;
@@ -126,6 +128,9 @@ module.exports = {
       if (row.catalog_desc && (!row.articulo || row.articulo === row.codigo)) {
         row.articulo = row.catalog_desc;
       }
+      row.unidades_bulto = row.unidades_bulto !== null && row.unidades_bulto !== undefined
+        ? parseInt(row.unidades_bulto, 10)
+        : null;
       delete row.catalog_price;
       delete row.catalog_stock;
       delete row.catalog_desc;
@@ -234,6 +239,34 @@ module.exports = {
   updateArticleDescription: async (codigo, description) => {
     const query = 'UPDATE commercial_actions SET articulo = $1 WHERE codigo = $2';
     await pool.query(query, [description, codigo]);
+  },
+
+  upsertProductBulto: async (codigo, unidadesBulto) => {
+    const cleanCode = String(codigo || '').trim();
+    if (!cleanCode) {
+      throw new Error('El código de producto es obligatorio.');
+    }
+
+    if (unidadesBulto === null || unidadesBulto === undefined || unidadesBulto === '') {
+      await pool.query('DELETE FROM product_bultos WHERE codigo = $1', [cleanCode]);
+      return { codigo: cleanCode, unidades_bulto: null };
+    }
+
+    const parsed = parseInt(String(unidadesBulto), 10);
+    if (isNaN(parsed) || parsed < 2) {
+      await pool.query('DELETE FROM product_bultos WHERE codigo = $1', [cleanCode]);
+      return { codigo: cleanCode, unidades_bulto: null };
+    }
+
+    await pool.query(
+      `INSERT INTO product_bultos (codigo, unidades_bulto, updated_at)
+       VALUES ($1, $2, CURRENT_TIMESTAMP)
+       ON CONFLICT (codigo) DO UPDATE SET
+         unidades_bulto = EXCLUDED.unidades_bulto,
+         updated_at = CURRENT_TIMESTAMP`,
+      [cleanCode, parsed]
+    );
+    return { codigo: cleanCode, unidades_bulto: parsed };
   },
 
   clearAll: async () => {

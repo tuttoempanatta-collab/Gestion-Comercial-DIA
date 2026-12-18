@@ -19,7 +19,8 @@ const {
   updateMotLegajosConfig,
   getMotSchedule,
   updateMotSchedule,
-  deleteExtraction 
+  deleteExtraction,
+  upsertProductBulto
 } = require('./db');
 const { getCalendarWeeksInfo } = require('./mot_calendar');
 const { runScraper } = require('./scraper');
@@ -432,7 +433,11 @@ app.put('/api/data/:id', async (req, res) => {
     ];
 
     const result = await pool.query(query, params);
-    
+
+    if (req.body.unidades_bulto !== undefined && codigo) {
+      await upsertProductBulto(codigo, req.body.unidades_bulto);
+    }
+
     if (result.rowCount > 0) {
       res.json({ message: 'Registro actualizado', id: targetId });
     } else {
@@ -441,6 +446,19 @@ app.put('/api/data/:id', async (req, res) => {
   } catch (err) {
     console.error(`[Backend] Error critico: ${err.message}`);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Save or clear individual box/bulto quantity for a product code
+app.put('/api/products/:codigo/bulto', async (req, res) => {
+  const { codigo } = req.params;
+  const { unidades_bulto } = req.body || {};
+  try {
+    const result = await upsertProductBulto(codigo, unidades_bulto);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const status = err.message && err.message.includes('obligatorio') ? 400 : 500;
+    res.status(status).json({ ok: false, error: err.message });
   }
 });
 

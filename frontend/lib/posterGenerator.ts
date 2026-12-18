@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { parsePriceNumber } from './bultoPricing';
 
 export interface PosterData {
   codigo: string;
@@ -14,6 +15,22 @@ export interface PosterData {
   cashbackPercentage?: string;
   cashbackDay?: string;
   requiredUnits?: number;
+  isBoxMode?: boolean;
+  boxUnits?: number;
+  boxPaidUnits?: number;
+  boxFreeUnits?: number;
+  boxOfferPrice?: number;
+  boxFinalPrice?: number;
+  boxUnitFinalPrice?: number;
+  boxUnitOfferPrice?: number;
+  boxCapApplied?: boolean;
+  boxCapAmount?: number;
+}
+
+function formatArAmount(value: number): string {
+  if (!isFinite(value)) return '0';
+  const rounded = Math.round(value);
+  return rounded.toLocaleString('es-AR');
 }
 
 export const generatePosters = (items: PosterData[], previewOnly: boolean = false): string | void => {
@@ -29,6 +46,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     }
 
     const PAGE_CENTER = 105;
+    const isBoxPoster = Boolean(item.isBoxMode && item.boxUnits && item.boxUnits >= 2);
 
     // --- TOP BOXES ---
     doc.setDrawColor(0);
@@ -51,7 +69,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       // 1. NxM Combos (e.g. 3X2, 2X1, 4X3): requiredUnits = N (first digit)
       requiredUnits = parseInt(nxmMatch[1]);
       comboNumber = `${nxmMatch[1]}X${nxmMatch[2]}`;
-      subCombo = `LLEVANDO ${nxmMatch[1]}`;
+      subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : `LLEVANDO ${nxmMatch[1]}`;
     } else if (is2do) {
       // 2. 2da / 2do Combos (e.g. 2DO AL 50%, 2DO AL 70%, 2DA UNIDAD): ALWAYS requiredUnits = 2
       requiredUnits = 2;
@@ -59,10 +77,10 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = '2da UNIDAD';
+        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : '2da UNIDAD';
       } else {
         comboNumber = '2da';
-        subCombo = 'UNIDAD';
+        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : 'UNIDAD';
       }
     } else if (isLlevandoCombo) {
       // 3. LLEVANDO Combos: ONLY category where manualUnits / user override is allowed
@@ -74,7 +92,9 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       } else {
         requiredUnits = 1;
       }
-      subCombo = `${requiredUnits} UNIDAD${requiredUnits === 1 ? '' : 'ES'}`;
+      subCombo = isBoxPoster
+        ? `CAJA X${item.boxUnits}`
+        : `${requiredUnits} UNIDAD${requiredUnits === 1 ? '' : 'ES'}`;
     } else if (text.includes('%')) {
       // 4. Simple Percentage Combos (e.g. 25%, 40%, 15%, 50% without 2do): individual promo, requiredUnits = 0
       requiredUnits = 0;
@@ -82,11 +102,12 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = 'DESCUENTO';
+        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : 'DESCUENTO';
       }
     } else {
       // 5. Fallback combo
-      comboNumber = mainCombo.toUpperCase();
+      comboNumber = isBoxPoster && (!item.combo || mainCombo.toUpperCase() === 'N/A') ? 'CAJA' : mainCombo.toUpperCase();
+      subCombo = isBoxPoster ? `X${item.boxUnits} UNID.` : '';
       requiredUnits = 0;
     }
 
@@ -119,7 +140,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     
     const smallBoxCenterX = headerStartX + (smallBoxWidth / 2);
     
-    if (comboNumber === 'LLEVANDO') {
+    if (comboNumber === 'LLEVANDO' && !isBoxPoster) {
       // Special vertical layout: [LLEVANDO] [2] [UNIDADES]
       const numVal = parseInt(subCombo.split(' ')[0]);
       const unitText = numVal === 1 ? 'UNIDAD' : 'UNIDADES';
@@ -180,7 +201,9 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     doc.setTextColor(0, 0, 0); 
     
     let legend1Size = 30;
-    const legend1Text = 'AHORRÁ CON TU COMPRA';
+    const legend1Text = isBoxPoster
+      ? `CAJA CERRADA X${item.boxUnits}`
+      : 'AHORRÁ CON TU COMPRA';
     doc.setFontSize(legend1Size);
     while (doc.getTextWidth(legend1Text) > (largeBoxWidth - 10) && legend1Size > 12) {
       legend1Size -= 1;
@@ -189,7 +212,11 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     doc.text(legend1Text, largeBoxCenterX, 78, { align: 'center' });
     
     let legend2Size = 20;
-    const legend2Text = 'PAGÁS CADA UNO';
+    const legend2Text = isBoxPoster
+      ? (item.boxFreeUnits && item.boxFreeUnits > 0
+          ? `PAGÁS ${item.boxPaidUnits} · LLEVÁS ${item.boxUnits}`
+          : 'PRECIO POR BULTO CERRADO')
+      : 'PAGÁS CADA UNO';
     doc.setFontSize(legend2Size);
     while (doc.getTextWidth(legend2Text) > (largeBoxWidth - 10) && legend2Size > 10) {
       legend2Size -= 1;
@@ -204,18 +231,27 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     doc.setFontSize(10);
     doc.text('Ver legales de esta promoción en diaonline.com.ar', PAGE_CENTER, 100, { align: 'center' });
     
-    const hasCashback = !!item.cashbackPrice;
+    const hasCashback = isBoxPoster
+      ? Boolean(item.boxFinalPrice !== undefined && item.cashbackLabel)
+      : !!item.cashbackPrice;
     
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(28);
-    let headerTitle = hasCashback ? `Precio con ${item.cashbackLabel} (-${item.cashbackPercentage})` : 'Precio con descuento';
-    if (requiredUnits > 0) {
-       headerTitle += ` LLEVANDO ${requiredUnits} UNIDADES`;
+    let headerTitle = '';
+    if (isBoxPoster) {
+      headerTitle = hasCashback
+        ? `CAJA X${item.boxUnits} con ${item.cashbackLabel} (-${item.cashbackPercentage})`
+        : `PRECIO CAJA CERRADA (${item.boxUnits} UNIDADES)`;
+    } else {
+      headerTitle = hasCashback ? `Precio con ${item.cashbackLabel} (-${item.cashbackPercentage})` : 'Precio con descuento';
+      if (requiredUnits > 0) {
+        headerTitle += ` LLEVANDO ${requiredUnits} UNIDADES`;
+      }
     }
     
     let hFontSize = 28;
     doc.setFontSize(hFontSize);
-    while (doc.getTextWidth(headerTitle) > 195 && hFontSize > 16) {
+    while (doc.getTextWidth(headerTitle) > 195 && hFontSize > 14) {
       hFontSize -= 1;
       doc.setFontSize(hFontSize);
     }
@@ -236,11 +272,277 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
 
     if (hasCashback && item.cashbackCondition) {
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(14);
+      let condText = item.cashbackCondition;
+      if (isBoxPoster && item.boxCapApplied && item.boxCapAmount) {
+        condText += ` · Tope máx. aplicado: -$${formatArAmount(item.boxCapAmount)}`;
+      }
+      let condSize = 14;
+      doc.setFontSize(condSize);
+      while (doc.getTextWidth(condText) > 195 && condSize > 9) {
+        condSize -= 0.5;
+        doc.setFontSize(condSize);
+      }
       const condY = item.cashbackDay ? 128 : 120;
-      doc.text(item.cashbackCondition, PAGE_CENTER, condY, { align: 'center' });
+      doc.text(condText, PAGE_CENTER, condY, { align: 'center' });
     }
 
+    if (isBoxPoster && item.boxUnits) {
+      // --- BOX MODE: MAIN GIGANTIC BOX PRICE ---
+      const boxDisplayPrice = hasCashback
+        ? (item.boxFinalPrice ?? item.cashbackPrice ?? 0)
+        : (item.boxOfferPrice ?? item.precioFinal);
+      const priceFull = formatArAmount(boxDisplayPrice);
+      const maxBoxFontSize = priceFull.length >= 6 ? 175 : 195;
+      let fontSize = maxBoxFontSize;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(fontSize);
+      let priceWidth = doc.getTextWidth(priceFull);
+      while (priceWidth > 145 && fontSize > 70) {
+        fontSize -= 5;
+        doc.setFontSize(fontSize);
+        priceWidth = doc.getTextWidth(priceFull);
+      }
+      const priceBaselineY = 172;
+      const symSize = Math.max(36, Math.round(fontSize * 0.42));
+      doc.setFontSize(symSize);
+      const dollarW = doc.getTextWidth('$');
+      const totalGroupW = dollarW + 4 + priceWidth;
+      const groupStartX = PAGE_CENTER - (totalGroupW / 2);
+      doc.text('$', groupStartX, priceBaselineY - 4);
+      doc.setFontSize(fontSize);
+      doc.text(priceFull, groupStartX + dollarW + 4, priceBaselineY);
+
+      // --- HIGHLIGHTED FINAL UNIT PRICE BAND ---
+      const unitFinalVal = item.boxUnitFinalPrice ?? (boxDisplayPrice / item.boxUnits);
+      const unitFinalText = hasCashback
+        ? `TE QUEDA A $${formatArAmount(unitFinalVal)} C/U CON ${item.cashbackLabel?.toUpperCase()}`
+        : `TE QUEDA A $${formatArAmount(unitFinalVal)} C/U LLEVANDO LA CAJA`;
+      let bandFontSize = 15;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(bandFontSize);
+      while (doc.getTextWidth(unitFinalText) > 176 && bandFontSize > 9) {
+        bandFontSize -= 0.5;
+        doc.setFontSize(bandFontSize);
+      }
+      const bandW = Math.min(186, doc.getTextWidth(unitFinalText) + 14);
+      const bandH = 10;
+      const bandY = 179;
+      doc.setDrawColor(0);
+      doc.setLineWidth(0.9);
+      (doc as any).roundedRect(PAGE_CENTER - (bandW / 2), bandY, bandW, bandH, 3, 3, 'S');
+      doc.text(unitFinalText, PAGE_CENTER, bandY + 6.8, { align: 'center' });
+
+      // --- PRODUCT DESCRIPTION ---
+      doc.setFont('helvetica', 'normal');
+      let descSize = 42;
+      doc.setFontSize(descSize);
+      let splitTitle = doc.splitTextToSize(item.articulo.toUpperCase(), 185);
+      while (splitTitle.length > 2 && descSize > 22) {
+        descSize -= 2;
+        doc.setFontSize(descSize);
+        splitTitle = doc.splitTextToSize(item.articulo.toUpperCase(), 185);
+      }
+      if (splitTitle.length > 2) splitTitle = splitTitle.slice(0, 2);
+      doc.text(splitTitle, PAGE_CENTER, 205, { align: 'center' });
+
+      // --- BOX MODE BOTTOM SECTION ---
+      const bottomY = 235;
+      doc.setDrawColor(0);
+      doc.setLineWidth(0.4);
+      const unitNormalNum = parsePriceNumber(item.precioOriginal);
+      const hasAntes = unitNormalNum > 0;
+      const unitNormalFormatted = hasAntes ? formatArAmount(unitNormalNum) : (item.precioOriginal || '0');
+
+      if (hasCashback) {
+        // BOX 1: OFERTA DIA CAJA (without wallet cashback)
+        const box1W = 94;
+        const box1H = 40;
+        const box1X = hasAntes ? 15 : (PAGE_CENTER - box1W / 2);
+        (doc as any).roundedRect(box1X, bottomY, box1W, box1H, 5, 5, 'S');
+
+        const label1W = 54;
+        const label1H = 7;
+        const label1X = box1X + (box1W / 2) - (label1W / 2);
+        const label1Y = bottomY - (label1H / 2);
+        doc.setFillColor(255, 255, 255);
+        (doc as any).roundedRect(label1X, label1Y, label1W, label1H, 3.5, 3.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.text('OFERTA DIA CAJA', box1X + (box1W / 2), bottomY + 1.5, { align: 'center' });
+
+        const boxOfferStr = formatArAmount(item.boxOfferPrice ?? item.precioFinal);
+        let offerPriceSize = 44;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(offerPriceSize);
+        let offerNumW = doc.getTextWidth(boxOfferStr);
+        doc.setFontSize(18);
+        const symW1 = doc.getTextWidth('$');
+        doc.setFontSize(10);
+        const tagW1 = doc.getTextWidth('CAJA');
+        while (symW1 + 2 + offerNumW + 2 + tagW1 > box1W - 8 && offerPriceSize > 22) {
+          offerPriceSize -= 2;
+          doc.setFontSize(offerPriceSize);
+          offerNumW = doc.getTextWidth(boxOfferStr);
+        }
+        const totalW1 = symW1 + 2 + offerNumW + 2 + tagW1;
+        const startX1 = box1X + (box1W / 2) - (totalW1 / 2);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(18);
+        doc.text('$', startX1, bottomY + 21);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(offerPriceSize);
+        doc.text(boxOfferStr, startX1 + symW1 + 2, bottomY + 24);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.text('CAJA', startX1 + symW1 + 2 + offerNumW + 2, bottomY + 24);
+
+        const unitOfferVal = item.boxUnitOfferPrice ?? ((item.boxOfferPrice ?? 0) / item.boxUnits);
+        let sub1Text = `sin ${item.cashbackLabel} ($${formatArAmount(unitOfferVal)} c/u)`;
+        let sub1Size = 9.5;
+        doc.setFontSize(sub1Size);
+        while (doc.getTextWidth(sub1Text) > box1W - 6 && sub1Size > 7) {
+          sub1Size -= 0.5;
+          doc.setFontSize(sub1Size);
+        }
+        doc.text(sub1Text, box1X + (box1W / 2), bottomY + 34, { align: 'center' });
+
+        if (hasAntes) {
+          // BOX 2: ANTES (1 UNID.) - Regular unit price crossed out
+          const box2W = 78;
+          const box2H = 30;
+          const box2X = 117;
+          const box2Y = bottomY + 10;
+          (doc as any).roundedRect(box2X, box2Y, box2W, box2H, 3.5, 3.5, 'S');
+
+          const label2W = 42;
+          const label2H = 6;
+          const label2X = box2X + (box2W / 2) - (label2W / 2);
+          const label2Y = box2Y - (label2H / 2);
+          doc.setFillColor(255, 255, 255);
+          (doc as any).roundedRect(label2X, label2Y, label2W, label2H, 2.5, 2.5, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9);
+          doc.text('ANTES (1 UNID.)', box2X + (box2W / 2), box2Y + 1.2, { align: 'center' });
+
+          let antesPriceSize = 26;
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(antesPriceSize);
+          let opWidth = doc.getTextWidth(unitNormalFormatted);
+          doc.setFontSize(14);
+          const symW = doc.getTextWidth('$');
+          doc.setFontSize(10);
+          const cuW = doc.getTextWidth('C/U');
+          while (symW + 2 + opWidth + 2 + cuW > box2W - 8 && antesPriceSize > 14) {
+            antesPriceSize -= 1;
+            doc.setFontSize(antesPriceSize);
+            opWidth = doc.getTextWidth(unitNormalFormatted);
+          }
+          const totalContentW = symW + 2 + opWidth + 2 + cuW;
+          const groupStartX2 = box2X + (box2W / 2) - (totalContentW / 2);
+          doc.setFontSize(14);
+          doc.text('$', groupStartX2, box2Y + 18);
+          doc.setFontSize(antesPriceSize);
+          doc.text(unitNormalFormatted, groupStartX2 + symW + 2, box2Y + 19);
+          doc.setFontSize(10);
+          doc.text('C/U', groupStartX2 + symW + 2 + opWidth + 2, box2Y + 19);
+
+          doc.setLineWidth(0.7);
+          doc.line(box2X + 4, box2Y + 22, box2X + box2W - 4, box2Y + 8);
+
+          doc.setFontSize(8.5);
+          doc.text('1 unidad sin promoción', box2X + (box2W / 2), box2Y + 27, { align: 'center' });
+        }
+      } else if (hasAntes) {
+        // BOX MODE WITHOUT WALLET:
+        // Left box: ANTES (1 UNID.) regular unit price crossed out
+        const antesX = 15;
+        const antesW = 90;
+        const antesH = 40;
+        (doc as any).roundedRect(antesX, bottomY, antesW, antesH, 5, 5, 'S');
+
+        const labelW = 50;
+        const labelH = 7;
+        const labelX = antesX + (antesW / 2) - (labelW / 2);
+        const labelY = bottomY - (labelH / 2);
+        doc.setFillColor(255, 255, 255);
+        (doc as any).roundedRect(labelX, labelY, labelW, labelH, 3.5, 3.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.text('ANTES (1 UNID.)', antesX + (antesW / 2), bottomY + 1.5, { align: 'center' });
+
+        let antesSize = 44;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(antesSize);
+        let opW = doc.getTextWidth(unitNormalFormatted);
+        doc.setFontSize(18);
+        const sW = doc.getTextWidth('$');
+        doc.setFontSize(12);
+        const cW = doc.getTextWidth('C/U');
+        while (sW + 2 + opW + 2 + cW > antesW - 8 && antesSize > 18) {
+          antesSize -= 2;
+          doc.setFontSize(antesSize);
+          opW = doc.getTextWidth(unitNormalFormatted);
+        }
+        const totalW = sW + 2 + opW + 2 + cW;
+        const startX = antesX + (antesW / 2) - (totalW / 2);
+        doc.setFontSize(18);
+        doc.text('$', startX, bottomY + 21);
+        doc.setFontSize(antesSize);
+        doc.text(unitNormalFormatted, startX + sW + 2, bottomY + 24);
+        doc.setFontSize(12);
+        doc.text('C/U', startX + sW + 2 + opW + 2, bottomY + 24);
+
+        doc.setLineWidth(0.8);
+        doc.line(antesX + 5, bottomY + 28, antesX + antesW - 5, bottomY + 10);
+
+        doc.setFontSize(9.5);
+        doc.text('precio normal sin promoción', antesX + (antesW / 2), bottomY + 35, { align: 'center' });
+
+        // Right box: Normal box price (crossed out reference)
+        const boxNormW = 82;
+        const boxNormH = 30;
+        const boxNormX = 113;
+        const boxNormY = bottomY + 10;
+        (doc as any).roundedRect(boxNormX, boxNormY, boxNormW, boxNormH, 3.5, 3.5, 'S');
+
+        const labelR = 54;
+        const labelRX = boxNormX + (boxNormW / 2) - (labelR / 2);
+        doc.setFillColor(255, 255, 255);
+        (doc as any).roundedRect(labelRX, boxNormY - 3, labelR, 6, 2.5, 2.5, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9);
+        doc.text(`CAJA X${item.boxUnits} SIN PROMO`, boxNormX + (boxNormW / 2), boxNormY + 1.2, { align: 'center' });
+
+        const boxNormalStr = formatArAmount(unitNormalNum * item.boxUnits);
+        let boxNormSize = 26;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(boxNormSize);
+        let bnW = doc.getTextWidth(boxNormalStr);
+        doc.setFontSize(14);
+        const symBN = doc.getTextWidth('$');
+        while (symBN + 2 + bnW > boxNormW - 10 && boxNormSize > 14) {
+          boxNormSize -= 1;
+          doc.setFontSize(boxNormSize);
+          bnW = doc.getTextWidth(boxNormalStr);
+        }
+        const totalBN = symBN + 2 + bnW;
+        const startBN = boxNormX + (boxNormW / 2) - (totalBN / 2);
+        doc.setFontSize(14);
+        doc.text('$', startBN, boxNormY + 18);
+        doc.setFontSize(boxNormSize);
+        doc.text(boxNormalStr, startBN + symBN + 2, boxNormY + 19);
+        doc.setLineWidth(0.7);
+        doc.line(boxNormX + 5, boxNormY + 23, boxNormX + boxNormW - 5, boxNormY + 8);
+      }
+
+      // --- METADATA ---
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(14);
+      const validityText = `VIGENCIA: ${item.desde} AL ${item.hasta}`;
+      doc.text(validityText, 15, 280);
+      doc.text(`cod.${item.codigo}`, 190, 280, { align: 'right' });
+      return;
+    }
 
     // --- MAIN GIGANTIC PRICE ---
     const displayPrice = hasCashback ? (item.cashbackPrice || 0) : item.precioFinal;

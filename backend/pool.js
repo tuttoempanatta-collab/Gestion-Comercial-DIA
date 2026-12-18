@@ -154,6 +154,12 @@ async function getActivePool() {
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
 
+        CREATE TABLE IF NOT EXISTS product_bultos (
+          codigo TEXT PRIMARY KEY,
+          unidades_bulto INTEGER NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+        );
+
         ALTER TABLE commercial_actions ADD COLUMN IF NOT EXISTS precio_final TEXT;
         CREATE INDEX IF NOT EXISTS idx_ca_codigo ON commercial_actions(codigo);
         CREATE INDEX IF NOT EXISTS idx_ca_extraction ON commercial_actions(extraction_id);
@@ -245,6 +251,12 @@ async function getActivePool() {
       loyalty_description TEXT,
       price_amount REAL,
       current_quantity REAL,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS product_bultos (
+      codigo TEXT PRIMARY KEY,
+      unidades_bulto INTEGER NOT NULL,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     

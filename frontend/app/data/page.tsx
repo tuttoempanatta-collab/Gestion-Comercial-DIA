@@ -2,31 +2,29 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { Search, FileSpreadsheet, FileJson, FileText, Calendar, Filter, Printer, Package, PackageX, Trash2, X, Download, Check, Pencil, ArrowUpDown, ArrowUp, ArrowDown, Copy, RefreshCw, Loader2 } from 'lucide-react'
-import { generatePosters } from '@/lib/posterGenerator'
+import { generatePosters, PosterData } from '@/lib/posterGenerator'
+import { calculateBoxPricing, parsePriceNumber, WalletPromo } from '@/lib/bultoPricing'
 import { Smartphone, CreditCard, Wallet, Info } from 'lucide-react'
 import { API_URL } from '@/lib/api'
 
 
-const PROMOS = [
+const PROMOS: WalletPromo[] = [
   { id: 'mp', name: 'Mercado Pago', day: 'Miércoles', discount: 0.10, condition: 'Sin tope de reintegro' },
   { id: 'pp', name: 'Personal Pay', day: 'Jueves', discount: 0.15, condition: 'Sin tope de reintegro' },
-  { id: 'modo', name: 'MODO', day: 'Viernes/Sábado', discount: 0.20, condition: 'Mín. $35.000 / Tope $20.000' },
-  { id: 'nx', name: 'NaranjaX', day: 'Martes', discount: 0.25, condition: 'Tope $10.000/mes' },
-  { id: 'bna', name: 'Banco Nación', day: 'L-V', discount: 0.05, condition: 'Tope $5.000/sem' },
-  { id: 'columbia', name: 'Banco Columbia', day: 'Lun/Vie', discount: 0.20, condition: 'Tope $10.000/trans' },
+  { id: 'modo', name: 'MODO', day: 'Viernes/Sábado', discount: 0.20, condition: 'Mín. $35.000 / Tope $20.000', minPurchase: 35000, maxRebate: 20000 },
+  { id: 'nx', name: 'NaranjaX', day: 'Martes', discount: 0.25, condition: 'Tope $10.000/mes', maxRebate: 10000 },
+  { id: 'bna', name: 'Banco Nación', day: 'L-V', discount: 0.05, condition: 'Tope $5.000/sem', maxRebate: 5000 },
+  { id: 'columbia', name: 'Banco Columbia', day: 'Lun/Vie', discount: 0.20, condition: 'Tope $10.000/trans', maxRebate: 10000 },
   { id: 'hipo', name: 'Hipotecario', day: 'Domingo', discount: 0.25, condition: 'Segmento Black' },
   { id: 'cdni', name: 'Cuenta DNI', day: 'Lunes', discount: 0.10, condition: 'Según vigencia' },
-  { id: 'anses', name: 'ANSES', day: 'Lunes', discount: 0.10, condition: 'Tope $2.000/trans' },
+  { id: 'anses', name: 'ANSES', day: 'Lunes', discount: 0.10, condition: 'Tope $2.000/trans', maxRebate: 2000 },
 ];
 
 const DAYS = ['Todos', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
 export function calculateFinalPrice(priceStr: string | number | null | undefined, combo: string | null | undefined): number {
-  if (priceStr === null || priceStr === undefined || priceStr === '') return 0;
-  let price = typeof priceStr === 'number' 
-    ? priceStr 
-    : parseFloat(String(priceStr).replace(/\$/g, '').replace(/\./g, '').replace(',', '.').trim());
-  if (isNaN(price)) return 0;
+  const price = parsePriceNumber(priceStr);
+  if (price <= 0) return 0;
   if (!combo) return price;
   const text = String(combo).toLowerCase();
   const secMatch = text.match(/2d[oa]\s+al\s+(\d+)/);
@@ -104,6 +102,11 @@ export default function DataPage() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [showOutOfStock, setShowOutOfStock] = useState(true)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
+  const [posterMode, setPosterMode] = useState<'unit' | 'box'>('unit')
+  const [bultoDrafts, setBultoDrafts] = useState<Record<string, string>>({})
+  const [savingBultoCode, setSavingBultoCode] = useState<string | null>(null)
+  const [savedBultoCode, setSavedBultoCode] = useState<string | null>(null)
+  const [previewSummary, setPreviewSummary] = useState<{ boxCount: number; unitCount: number } | null>(null)
 
   const toggleHistorySelection = (e: React.MouseEvent, id: number) => {
     e.stopPropagation()
@@ -812,14 +815,102 @@ export default function DataPage() {
     });
   };
 
-  const handlePreviewPosters = () => {
+  const handleSaveBulto = async (codigo: string, rawValue: string) => {
+    const cleanCode = String(codigo || '').trim();
+    if (!cleanCode) return;
+
+    const trimmed = String(rawValue ?? '').trim();
+    const parsed = trimmed === '' ? null : parseInt(trimmed, 10);
+    const nextValue = parsed !== null && !isNaN(parsed) && parsed >= 2 ? parsed : null;
+
+    setSavingBultoCode(cleanCode);
+    try {
+      const res = await fetch(API_URL(`/api/products/${encodeURIComponent(cleanCode)}/bulto`), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unidades_bulto: nextValue }),
+      });
+      if (!res.ok) {
+        const errText = await res.text();
+        throw new Error(errText || `HTTP ${res.status}`);
+      }
+      setData(prev =>
+        prev.map(item =>
+          String(item.codigo || '').trim() === cleanCode
+            ? { ...item, unidades_bulto: nextValue }
+            : item
+        )
+      );
+      setBultoDrafts(prev => {
+        const copy = { ...prev };
+        delete copy[cleanCode];
+        return copy;
+      });
+      setSavedBultoCode(cleanCode);
+      setTimeout(() => {
+        setSavedBultoCode(curr => (curr === cleanCode ? null : curr));
+      }, 1500);
+    } catch (e: any) {
+      alert(`No se pudo guardar la cantidad del bulto: ${e.message}`);
+    } finally {
+      setSavingBultoCode(curr => (curr === cleanCode ? null : curr));
+    }
+  };
+
+  const buildPosterItems = (mode: 'unit' | 'box'): { items: PosterData[]; boxCount: number; unitCount: number } => {
     const selectedPromo = PROMOS.find(p => p.id === selectedPromoId);
-    
-    const selectedItems = data.filter(item => selectedIds.has(item.id)).map(item => {
-      const finalPrice = item.precio_final !== null && item.precio_final !== undefined && item.precio_final !== ''
-        ? parseFloat(String(item.precio_final).replace(',', '.'))
-        : calculateFinalPrice(item.precio_fidelizado, item.combo);
+    let boxCount = 0;
+    let unitCount = 0;
+
+    const selectedItems: PosterData[] = data.filter(item => selectedIds.has(item.id)).map(item => {
+      const manualUnitVal =
+        item.precio_final !== null && item.precio_final !== undefined && item.precio_final !== ''
+          ? parsePriceNumber(item.precio_final)
+          : null;
+      const finalPrice =
+        manualUnitVal !== null && manualUnitVal > 0
+          ? manualUnitVal
+          : calculateFinalPrice(item.precio_fidelizado, item.combo);
       const isLlevandoCombo = (item.combo || '').toLowerCase().includes('llevando');
+      const bultoUnits = Number(item.unidades_bulto) || 0;
+
+      if (mode === 'box' && bultoUnits >= 2) {
+        const boxInfo = calculateBoxPricing(
+          item.precio_fidelizado,
+          item.combo,
+          bultoUnits,
+          manualUnitVal,
+          selectedPromo
+        );
+        boxCount++;
+        return {
+          codigo: item.codigo,
+          articulo: item.articulo,
+          combo: item.combo,
+          precioOriginal: item.precio_fidelizado,
+          precioFinal: finalPrice,
+          desde: item.fecha_desde,
+          hasta: item.fecha_hasta,
+          cashbackPrice: selectedPromo ? boxInfo.boxFinalPrice : undefined,
+          cashbackLabel: selectedPromo?.name,
+          cashbackCondition: selectedPromo?.condition,
+          cashbackPercentage: selectedPromo ? `${Math.round(selectedPromo.discount * 100)}%` : undefined,
+          cashbackDay: selectedPromo?.day,
+          requiredUnits: isLlevandoCombo && item.cantidades ? parseInt(item.cantidades) : undefined,
+          isBoxMode: true,
+          boxUnits: boxInfo.units,
+          boxPaidUnits: boxInfo.paidUnits,
+          boxFreeUnits: boxInfo.freeUnits,
+          boxOfferPrice: boxInfo.boxOfferPrice,
+          boxFinalPrice: selectedPromo ? boxInfo.boxFinalPrice : undefined,
+          boxUnitFinalPrice: boxInfo.unitFinalPrice,
+          boxUnitOfferPrice: boxInfo.unitOfferPrice,
+          boxCapApplied: boxInfo.capApplied,
+          boxCapAmount: selectedPromo?.maxRebate,
+        };
+      }
+
+      unitCount++;
       return {
         codigo: item.codigo,
         articulo: item.articulo,
@@ -831,41 +922,26 @@ export default function DataPage() {
         cashbackPrice: selectedPromo ? finalPrice * (1 - selectedPromo.discount) : undefined,
         cashbackLabel: selectedPromo?.name,
         cashbackCondition: selectedPromo?.condition,
-        cashbackPercentage: selectedPromo ? `${selectedPromo.discount * 100}%` : undefined,
+        cashbackPercentage: selectedPromo ? `${Math.round(selectedPromo.discount * 100)}%` : undefined,
         cashbackDay: selectedPromo?.day,
         requiredUnits: isLlevandoCombo && item.cantidades ? parseInt(item.cantidades) : undefined,
       };
     });
+
     const uniqueItems = deduplicateByCode(selectedItems);
+    return { items: uniqueItems, boxCount, unitCount };
+  };
+
+  const handlePreviewPosters = (overrideMode?: 'unit' | 'box') => {
+    const mode = overrideMode || posterMode;
+    const { items: uniqueItems, boxCount, unitCount } = buildPosterItems(mode);
+    setPreviewSummary({ boxCount, unitCount });
     const url = generatePosters(uniqueItems, true) as string
     setPdfPreviewUrl(url)
   }
 
   const handleDownloadPosters = () => {
-    const selectedPromo = PROMOS.find(p => p.id === selectedPromoId);
-    
-    const selectedItems = data.filter(item => selectedIds.has(item.id)).map(item => {
-      const finalPrice = item.precio_final !== null && item.precio_final !== undefined && item.precio_final !== ''
-        ? parseFloat(String(item.precio_final).replace(',', '.'))
-        : calculateFinalPrice(item.precio_fidelizado, item.combo);
-      const isLlevandoCombo = (item.combo || '').toLowerCase().includes('llevando');
-      return {
-        codigo: item.codigo,
-        articulo: item.articulo,
-        combo: item.combo,
-        precioOriginal: item.precio_fidelizado,
-        precioFinal: finalPrice,
-        desde: item.fecha_desde,
-        hasta: item.fecha_hasta,
-        cashbackPrice: selectedPromo ? finalPrice * (1 - selectedPromo.discount) : undefined,
-        cashbackLabel: selectedPromo?.name,
-        cashbackCondition: selectedPromo?.condition,
-        cashbackPercentage: selectedPromo ? `${selectedPromo.discount * 100}%` : undefined,
-        cashbackDay: selectedPromo?.day,
-        requiredUnits: isLlevandoCombo && item.cantidades ? parseInt(item.cantidades) : undefined,
-      };
-    });
-    const uniqueItems = deduplicateByCode(selectedItems);
+    const { items: uniqueItems } = buildPosterItems(posterMode);
     generatePosters(uniqueItems, false)
   }
 
@@ -938,15 +1014,48 @@ export default function DataPage() {
       {pdfPreviewUrl && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-6xl h-[95vh] flex flex-col shadow-2xl overflow-hidden animate-fade-in">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/80">
+            <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-900/80">
               <div className="flex flex-col">
                 <h3 className="font-bold text-white text-lg flex items-center gap-2">
                   <Printer size={18} className="text-red-500" />
                   Vista Previa de Cartelería
                 </h3>
-                <p className="text-xs text-slate-400">Revisa el diseño antes de descargar el PDF final.</p>
+                <p className="text-xs text-slate-400">
+                  Revisa el diseño antes de descargar el PDF final.
+                  {posterMode === 'box' && previewSummary && (
+                    <span className="ml-2 text-amber-300 font-medium">
+                      ({previewSummary.boxCount} en CAJA{previewSummary.unitCount > 0 ? `, ${previewSummary.unitCount} unitario sin bulto` : ''})
+                    </span>
+                  )}
+                </p>
               </div>
               <div className="flex items-center gap-3">
+                <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPosterMode('unit');
+                      handlePreviewPosters('unit');
+                    }}
+                    className={`px-3 py-1.5 rounded-md font-bold transition-all ${
+                      posterMode === 'unit' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Unitario
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPosterMode('box');
+                      handlePreviewPosters('box');
+                    }}
+                    className={`px-3 py-1.5 rounded-md font-bold transition-all ${
+                      posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    CAJA / Bulto
+                  </button>
+                </div>
                 <button 
                   onClick={handleDownloadPosters}
                   className="btn-primary bg-emerald-600 hover:bg-emerald-500 py-2.5 px-6 text-sm shadow-emerald-900/20"
@@ -1094,14 +1203,37 @@ export default function DataPage() {
           </div>
 
           {selectedIds.size > 0 && (
-            <button 
-              onClick={handlePreviewPosters}
-              className="btn-primary px-6 py-3 bg-red-600 hover:bg-red-500 shadow-lg shadow-red-900/40 animate-bounce-subtle"
-            >
-              <Printer size={20} />
-              <span className="hidden sm:inline">Previsualizar {selectedIds.size} Carteles</span>
-              <span className="sm:hidden">Preview ({selectedIds.size})</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPosterMode('unit')}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                    posterMode === 'unit' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Unitario
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPosterMode('box')}
+                  className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                    posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                  title="Generar cartelería de bulto cerrado (CAJA) para productos con unidades por caja cargadas"
+                >
+                  CAJA / Bulto
+                </button>
+              </div>
+              <button 
+                onClick={() => handlePreviewPosters()}
+                className="btn-primary px-6 py-3 bg-red-600 hover:bg-red-500 shadow-lg shadow-red-900/40 animate-bounce-subtle"
+              >
+                <Printer size={20} />
+                <span className="hidden sm:inline">Previsualizar {selectedIds.size} Carteles</span>
+                <span className="sm:hidden">Preview ({selectedIds.size})</span>
+              </button>
+            </div>
           )}
         </header>
 
@@ -2223,6 +2355,11 @@ export default function DataPage() {
                         )}
                       </th>
 
+                      {/* CAJA / BULTO */}
+                      <th className="px-4 py-4 border-b border-slate-800 select-none whitespace-nowrap" title="Unidades que trae el bulto cerrado (CAJA)">
+                        <span>CAJA (Unid.)</span>
+                      </th>
+
                       {/* PRECIO */}
                       <th className="px-6 py-4 border-b border-slate-800 select-none relative">
                         <div className="flex items-center justify-between gap-1.5">
@@ -2381,9 +2518,21 @@ export default function DataPage() {
                   <tbody className="divide-y divide-slate-800/50 text-xs">
                     {paginatedData.length > 0 ? paginatedData.map((row) => {
 
-                      const finalPrice = row.precio_final !== null && row.precio_final !== undefined && row.precio_final !== ''
-                        ? parseFloat(String(row.precio_final).replace(',', '.'))
+                      const manualFinalVal = row.precio_final !== null && row.precio_final !== undefined && row.precio_final !== ''
+                        ? parsePriceNumber(row.precio_final)
+                        : null;
+                      const finalPrice = manualFinalVal !== null && manualFinalVal > 0
+                        ? manualFinalVal
                         : calculateFinalPrice(row.precio_fidelizado, row.combo);
+                      const selectedPromo = PROMOS.find(p => p.id === selectedPromoId);
+                      const bultoUnits = Number(row.unidades_bulto) || 0;
+                      const boxInfo = bultoUnits >= 2
+                        ? calculateBoxPricing(row.precio_fidelizado, row.combo, bultoUnits, manualFinalVal, selectedPromo)
+                        : null;
+                      const cleanCode = String(row.codigo || '').trim();
+                      const draftBultoValue = bultoDrafts[cleanCode] !== undefined
+                        ? bultoDrafts[cleanCode]
+                        : (bultoUnits >= 2 ? String(bultoUnits) : '');
                       const isSelected = selectedIds.has(row.id);
                       const outOfStock = row.stock <= 0;
                       const isEditing = editingId === row.id;
@@ -2479,6 +2628,39 @@ export default function DataPage() {
                               </span>
                             )}
                           </td>
+                          <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min="2"
+                                max="999"
+                                placeholder="ej. 6"
+                                value={draftBultoValue}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setBultoDrafts(prev => ({ ...prev, [cleanCode]: val }));
+                                }}
+                                onBlur={() => {
+                                  if (bultoDrafts[cleanCode] !== undefined) {
+                                    handleSaveBulto(cleanCode, bultoDrafts[cleanCode]);
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                className="w-16 bg-slate-900 border border-slate-700 hover:border-amber-500/50 focus:border-amber-400 rounded-md px-2 py-1 text-xs text-amber-300 font-mono text-center focus:outline-none transition-colors"
+                                title="Cantidad de unidades que trae la CAJA / bulto cerrado"
+                              />
+                              {savingBultoCode === cleanCode && (
+                                <Loader2 size={12} className="animate-spin text-amber-400 shrink-0" />
+                              )}
+                              {savedBultoCode === cleanCode && (
+                                <Check size={12} className="text-emerald-400 shrink-0" />
+                              )}
+                            </div>
+                          </td>
                           <td className="px-6 py-4 text-slate-500" onClick={(e) => e.stopPropagation()}>
                             {isEditing ? (
                               <input
@@ -2521,12 +2703,43 @@ export default function DataPage() {
                                   </button>
                                 </div>
                               ) : (
-                                <span className="text-emerald-400 font-bold text-sm">
-                                  {formatCurrency(finalPrice)}
-                                </span>
-                              )}
-                              {!isEditing && row.precio_final !== null && row.precio_final !== undefined && row.precio_final !== '' && (
-                                <span className="text-[8px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold" title="Modificado manualmente">Manual</span>
+                                <div className="flex flex-col gap-0.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-emerald-400 font-bold text-sm">
+                                      {formatCurrency(finalPrice)}
+                                    </span>
+                                    {row.precio_final !== null && row.precio_final !== undefined && row.precio_final !== '' && (
+                                      <span className="text-[8px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded font-mono font-bold" title="Modificado manualmente">Manual</span>
+                                    )}
+                                  </div>
+                                  {boxInfo && (
+                                    <div className="flex flex-col gap-0.5 mt-0.5 pt-1 border-t border-slate-800/70">
+                                      <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap">
+                                        CAJA x{boxInfo.units}: {formatCurrency(boxInfo.boxOfferPrice)}
+                                        {boxInfo.freeUnits > 0 ? ` (${boxInfo.paidUnits}+${boxInfo.freeUnits})` : ''}
+                                      </span>
+                                      {boxInfo.hasWallet && selectedPromo && (
+                                        <span className="text-[10px] text-emerald-300 font-bold whitespace-nowrap">
+                                          {selectedPromo.name}: {formatCurrency(boxInfo.boxFinalPrice)} ({formatCurrency(boxInfo.unitFinalPrice)} c/u)
+                                        </span>
+                                      )}
+                                      {boxInfo.hasWallet && selectedPromo && (boxInfo.belowMinPurchase || boxInfo.capApplied) && (
+                                        <div className="flex flex-wrap gap-1 mt-0.5">
+                                          {boxInfo.belowMinPurchase && selectedPromo.minPurchase && (
+                                            <span className="text-[9px] bg-amber-500/10 text-amber-300 px-1 rounded">
+                                              Mín. ${selectedPromo.minPurchase.toLocaleString('es-AR')}
+                                            </span>
+                                          )}
+                                          {boxInfo.capApplied && selectedPromo.maxRebate && (
+                                            <span className="text-[9px] bg-blue-500/10 text-blue-300 px-1 rounded">
+                                              Tope -${selectedPromo.maxRebate.toLocaleString('es-AR')}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                               )}
                             </div>
                           </td>
@@ -2573,7 +2786,7 @@ export default function DataPage() {
                       )
                     }) : (
                       <tr>
-                        <td colSpan={9} className="px-6 py-16 text-center text-slate-600">
+                        <td colSpan={10} className="px-6 py-16 text-center text-slate-600">
                           {isLoadingData ? (
                             <div className="flex flex-col items-center gap-3 py-6">
                               <Loader2 size={36} className="animate-spin text-red-500" />
