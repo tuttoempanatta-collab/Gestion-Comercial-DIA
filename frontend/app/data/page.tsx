@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Search, FileSpreadsheet, FileJson, FileText, Calendar, Filter, Printer, Package, PackageX, Trash2, X, Download, Check, Pencil, ArrowUpDown, ArrowUp, ArrowDown, Copy, RefreshCw, Loader2 } from 'lucide-react'
 import { generatePosters, PosterData } from '@/lib/posterGenerator'
-import { calculateBoxPricing, parsePriceNumber, WalletPromo } from '@/lib/bultoPricing'
+import { calculateBoxPricing, getBultoLabel, parsePriceNumber, WalletPromo } from '@/lib/bultoPricing'
 import { Smartphone, CreditCard, Wallet, Info } from 'lucide-react'
 import { API_URL } from '@/lib/api'
 
@@ -2748,7 +2748,7 @@ export default function DataPage() {
                                   {boxInfo && (
                                     <div className="flex flex-col gap-0.5 mt-0.5 pt-1 border-t border-slate-800/70">
                                       <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap">
-                                        CAJA x{boxInfo.units}: {formatCurrency(boxInfo.boxOfferPrice)}
+                                        {getBultoLabel(row.articulo)} x{boxInfo.units}: {formatCurrency(boxInfo.boxOfferPrice)}
                                         {boxInfo.freeUnits > 0 ? ` (${boxInfo.paidUnits}+${boxInfo.freeUnits})` : ''}
                                       </span>
                                       {boxInfo.hasWallet && selectedPromo && (

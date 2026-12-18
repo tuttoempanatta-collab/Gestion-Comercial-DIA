@@ -172,6 +172,16 @@ async function runTest() {
     assert.strictEqual(bultoImpar.unitOfferPrice, 6000);
     console.log('  ✓ Bulto impar x5 en 2X1: pagás 3 / regalás 2 -> $30.000 ($6.000 c/u)');
 
+    // Validación de etiqueta PACK vs CAJA (LATA / 473ML -> PACK, resto -> CAJA)
+    const getBultoLabel = (articulo) => /\blatas?\b|473\s*ml/i.test(String(articulo || '')) ? 'PACK' : 'CAJA';
+    assert.strictEqual(getBultoLabel('CERVEZA QUILMES LATA 473ML'), 'PACK');
+    assert.strictEqual(getBultoLabel('GASEOSA COCA COLA LATA 354ML'), 'PACK');
+    assert.strictEqual(getBultoLabel('CERVEZA HEINEKEN 473 ML'), 'PACK');
+    assert.strictEqual(getBultoLabel('CERVEZA LATAS SURTIDAS'), 'PACK');
+    assert.strictEqual(getBultoLabel('SIDRA ROSE 1930 750ML'), 'CAJA');
+    assert.strictEqual(getBultoLabel('BANDEJA PLATA X10'), 'CAJA');
+    console.log('  ✓ Detección de etiqueta PACK (LATA / 473ML) vs CAJA (sin falsos positivos en PLATA)');
+
     // 2. Validar persistencia en DB y lectura con getExtractionData
     const extRes = await pool.query(
       "INSERT INTO extractions (status, start_date, end_date, items_count) VALUES ('completed', '16/12/2026', '20/12/2026', 1) RETURNING id"

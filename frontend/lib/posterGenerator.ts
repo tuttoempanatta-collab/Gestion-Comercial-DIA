@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { parsePriceNumber } from './bultoPricing';
+import { getBultoLabel, parsePriceNumber } from './bultoPricing';
 
 export interface PosterData {
   codigo: string;
@@ -47,6 +47,8 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
 
     const PAGE_CENTER = 105;
     const isBoxPoster = Boolean(item.isBoxMode && item.boxUnits && item.boxUnits >= 2);
+    const bultoLabel = getBultoLabel(item.articulo);
+    const bultoClosedText = bultoLabel === 'PACK' ? 'PACK CERRADO' : 'CAJA CERRADA';
 
     // --- TOP BOXES ---
     doc.setDrawColor(0);
@@ -69,7 +71,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       // 1. NxM Combos (e.g. 3X2, 2X1, 4X3): requiredUnits = N (first digit)
       requiredUnits = parseInt(nxmMatch[1]);
       comboNumber = `${nxmMatch[1]}X${nxmMatch[2]}`;
-      subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : `LLEVANDO ${nxmMatch[1]}`;
+      subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : `LLEVANDO ${nxmMatch[1]}`;
     } else if (is2do) {
       // 2. 2da / 2do Combos (e.g. 2DO AL 50%, 2DO AL 70%, 2DA UNIDAD): ALWAYS requiredUnits = 2
       requiredUnits = 2;
@@ -77,10 +79,10 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : '2da UNIDAD';
+        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : '2da UNIDAD';
       } else {
         comboNumber = '2da';
-        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : 'UNIDAD';
+        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : 'UNIDAD';
       }
     } else if (isLlevandoCombo) {
       // 3. LLEVANDO Combos: ONLY category where manualUnits / user override is allowed
@@ -93,7 +95,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         requiredUnits = 1;
       }
       subCombo = isBoxPoster
-        ? `CAJA X${item.boxUnits}`
+        ? `${bultoLabel} X${item.boxUnits}`
         : `${requiredUnits} UNIDAD${requiredUnits === 1 ? '' : 'ES'}`;
     } else if (text.includes('%')) {
       // 4. Simple Percentage Combos (e.g. 25%, 40%, 15%, 50% without 2do): individual promo, requiredUnits = 0
@@ -102,11 +104,11 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = isBoxPoster ? `CAJA X${item.boxUnits}` : 'DESCUENTO';
+        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : 'DESCUENTO';
       }
     } else {
       // 5. Fallback combo
-      comboNumber = isBoxPoster && (!item.combo || mainCombo.toUpperCase() === 'N/A') ? 'CAJA' : mainCombo.toUpperCase();
+      comboNumber = isBoxPoster && (!item.combo || mainCombo.toUpperCase() === 'N/A') ? bultoLabel : mainCombo.toUpperCase();
       subCombo = isBoxPoster ? `X${item.boxUnits} UNID.` : '';
       requiredUnits = 0;
     }
@@ -202,7 +204,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     
     let legend1Size = 30;
     const legend1Text = isBoxPoster
-      ? `CAJA CERRADA X${item.boxUnits}`
+      ? `${bultoClosedText} X${item.boxUnits}`
       : 'AHORRÁ CON TU COMPRA';
     doc.setFontSize(legend1Size);
     while (doc.getTextWidth(legend1Text) > (largeBoxWidth - 10) && legend1Size > 12) {
@@ -240,8 +242,8 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     let headerTitle = '';
     if (isBoxPoster) {
       headerTitle = hasCashback
-        ? `CAJA X${item.boxUnits} con ${item.cashbackLabel} (-${item.cashbackPercentage})`
-        : `PRECIO CAJA CERRADA (${item.boxUnits} UNIDADES)`;
+        ? `${bultoLabel} X${item.boxUnits} con ${item.cashbackLabel} (-${item.cashbackPercentage})`
+        : `PRECIO ${bultoClosedText} (${item.boxUnits} UNIDADES)`;
     } else {
       headerTitle = hasCashback ? `Precio con ${item.cashbackLabel} (-${item.cashbackPercentage})` : 'Precio con descuento';
       if (requiredUnits > 0) {
@@ -363,7 +365,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         doc.setFontSize(22);
         const symW1 = doc.getTextWidth('$');
         doc.setFontSize(11);
-        const tagW1 = doc.getTextWidth('CAJA');
+        const tagW1 = doc.getTextWidth(bultoLabel);
         while (symW1 + 2 + offerNumW + 2 + tagW1 > box1W - 8 && offerPriceSize > 22) {
           offerPriceSize -= 2;
           doc.setFontSize(offerPriceSize);
@@ -377,7 +379,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         doc.setFontSize(offerPriceSize);
         doc.text(boxOfferStr, startX1 + symW1 + 2, bottomY + 25);
         doc.setFontSize(11);
-        doc.text('CAJA', startX1 + symW1 + 2 + offerNumW + 2, bottomY + 25);
+        doc.text(bultoLabel, startX1 + symW1 + 2 + offerNumW + 2, bottomY + 25);
 
         let sub1Text = `precio sin reintegro de ${item.cashbackLabel}`;
         let sub1Size = 10;
@@ -413,7 +415,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
           doc.setFontSize(15);
           const symW = doc.getTextWidth('$');
           doc.setFontSize(10);
-          const cajaW = doc.getTextWidth('CAJA');
+          const cajaW = doc.getTextWidth(bultoLabel);
           while (symW + 2 + opWidth + 2 + cajaW > box2W - 8 && antesPriceSize > 14) {
             antesPriceSize -= 1;
             doc.setFontSize(antesPriceSize);
@@ -426,7 +428,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
           doc.setFontSize(antesPriceSize);
           doc.text(boxNormalFormatted, groupStartX2 + symW + 2, box2Y + 19);
           doc.setFontSize(10);
-          doc.text('CAJA', groupStartX2 + symW + 2 + opWidth + 2, box2Y + 19);
+          doc.text(bultoLabel, groupStartX2 + symW + 2 + opWidth + 2, box2Y + 19);
 
           doc.setLineWidth(0.7);
           doc.line(box2X + 4, box2Y + 23, box2X + box2W - 4, box2Y + 8);
@@ -455,7 +457,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         doc.setFontSize(22);
         const sW = doc.getTextWidth('$');
         doc.setFontSize(13);
-        const cW = doc.getTextWidth('CAJA');
+        const cW = doc.getTextWidth(bultoLabel);
         while (sW + 2 + opW + 2 + cW > antesW - 8 && antesSize > 22) {
           antesSize -= 2;
           doc.setFontSize(antesSize);
@@ -468,7 +470,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         doc.setFontSize(antesSize);
         doc.text(boxNormalFormatted, startX + sW + 2, bottomY + 26);
         doc.setFontSize(13);
-        doc.text('CAJA', startX + sW + 2 + opW + 2, bottomY + 26);
+        doc.text(bultoLabel, startX + sW + 2 + opW + 2, bottomY + 26);
 
         doc.setLineWidth(0.8);
         doc.line(antesX + 5, bottomY + 30, antesX + antesW - 5, bottomY + 12);

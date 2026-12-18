@@ -24,6 +24,11 @@ export interface BoxPricingResult {
   unitFinalPrice: number;
 }
 
+export function getBultoLabel(articulo?: string | null): 'PACK' | 'CAJA' {
+  const text = String(articulo || '');
+  return /\blatas?\b|473\s*ml/i.test(text) ? 'PACK' : 'CAJA';
+}
+
 export function parsePriceNumber(priceStr: string | number | null | undefined): number {
   if (priceStr === null || priceStr === undefined || priceStr === '') return 0;
   if (typeof priceStr === 'number') {
