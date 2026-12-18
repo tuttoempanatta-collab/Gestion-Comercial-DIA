@@ -289,35 +289,44 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     }
 
     if (isBoxPoster && item.boxUnits) {
-      // --- BOX MODE: MAIN GIGANTIC BOX PRICE (CLASSIC DOMINANT SIZING) ---
+      // --- BOX MODE: MAIN GIGANTIC BOX PRICE (SAME VERTICAL HEIGHT AS UNIT POSTER) ---
       const boxDisplayPrice = hasCashback
         ? (item.boxFinalPrice ?? item.cashbackPrice ?? 0)
         : (item.boxOfferPrice ?? item.precioFinal);
       const priceFull = formatArAmount(boxDisplayPrice);
-      let fontSize = 230;
+      const targetFontSize = hasCashback ? 210 : 220;
+      const symSize = 70;
+      const maxDigitsWidth = 178;
       doc.setFont('helvetica', 'bold');
 
-      const measureGroup = (fs: number) => {
-        const sSize = Math.min(70, Math.round(fs * 0.42));
-        doc.setFontSize(sSize);
-        const dW = doc.getTextWidth('$');
-        doc.setFontSize(fs);
-        const pW = doc.getTextWidth(priceFull);
-        return { sSize, dW, pW, totalW: dW + 4 + pW };
-      };
+      doc.setFontSize(symSize);
+      const dollarW = doc.getTextWidth('$');
 
-      let dims = measureGroup(fontSize);
-      while (dims.totalW > 180 && fontSize > 90) {
+      let fontSize = targetFontSize;
+      doc.setFontSize(fontSize);
+      let rawPriceWidth = doc.getTextWidth(priceFull);
+      let hScale = rawPriceWidth > maxDigitsWidth ? maxDigitsWidth / rawPriceWidth : 1;
+
+      while (hScale < 0.68 && fontSize > 140) {
         fontSize -= 5;
-        dims = measureGroup(fontSize);
+        doc.setFontSize(fontSize);
+        rawPriceWidth = doc.getTextWidth(priceFull);
+        hScale = rawPriceWidth > maxDigitsWidth ? maxDigitsWidth / rawPriceWidth : 1;
       }
 
+      const effectivePriceWidth = rawPriceWidth * hScale;
+      const totalGroupW = dollarW + 2 + effectivePriceWidth;
+      const groupStartX = PAGE_CENTER - (totalGroupW / 2);
       const priceBaselineY = 185;
-      const groupStartX = PAGE_CENTER - (dims.totalW / 2);
-      doc.setFontSize(dims.sSize);
-      doc.text('$', groupStartX, priceBaselineY);
+
+      doc.setFontSize(symSize);
+      doc.text('$', groupStartX, priceBaselineY, { horizontalScale: 1 });
+
+      doc.saveGraphicsState();
       doc.setFontSize(fontSize);
-      doc.text(priceFull, groupStartX + dims.dW + 4, priceBaselineY);
+      doc.text(priceFull, groupStartX + dollarW + 2, priceBaselineY, { horizontalScale: hScale });
+      doc.restoreGraphicsState();
+      (doc as any).internal.write('100 Tz');
 
       // --- PRODUCT DESCRIPTION ---
       doc.setFont('helvetica', 'normal');
@@ -330,7 +339,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
         splitTitle = doc.splitTextToSize(item.articulo.toUpperCase(), 185);
       }
       if (splitTitle.length > 2) splitTitle = splitTitle.slice(0, 2);
-      doc.text(splitTitle, PAGE_CENTER, 205, { align: 'center' });
+      doc.text(splitTitle, PAGE_CENTER, 205, { align: 'center', horizontalScale: 1 });
 
       // --- BOX MODE BOTTOM SECTION (CLOSED BOX NORMAL PRICE COMPARISON) ---
       const bottomY = 235;
