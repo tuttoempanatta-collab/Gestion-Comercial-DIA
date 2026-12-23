@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { getBultoLabel, parsePriceNumber } from './bultoPricing';
+import { BultoType, getBultoLabel, parsePriceNumber } from './bultoPricing';
 
 export interface PosterData {
   codigo: string;
@@ -25,6 +25,8 @@ export interface PosterData {
   boxUnitOfferPrice?: number;
   boxCapApplied?: boolean;
   boxCapAmount?: number;
+  boxType?: BultoType;
+  boxPromoSubtitle?: string;
 }
 
 function formatArAmount(value: number): string {
@@ -47,7 +49,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
 
     const PAGE_CENTER = 105;
     const isBoxPoster = Boolean(item.isBoxMode && item.boxUnits && item.boxUnits >= 2);
-    const bultoLabel = getBultoLabel(item.articulo);
+    const bultoLabel = getBultoLabel(item.boxType);
     const bultoClosedText = bultoLabel === 'PACK' ? 'PACK CERRADO' : 'CAJA CERRADA';
 
     // --- TOP BOXES ---
@@ -215,9 +217,11 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     
     let legend2Size = 20;
     const legend2Text = isBoxPoster
-      ? (item.boxFreeUnits && item.boxFreeUnits > 0
-          ? `PAGÁS ${item.boxPaidUnits} · LLEVÁS ${item.boxUnits}`
-          : 'PRECIO POR BULTO CERRADO')
+      ? (item.boxPromoSubtitle
+          ? item.boxPromoSubtitle
+          : (item.boxFreeUnits && item.boxFreeUnits > 0
+              ? `PAGÁS ${item.boxPaidUnits} · LLEVÁS ${item.boxUnits}`
+              : `PRECIO POR ${bultoClosedText}`))
       : 'PAGÁS CADA UNO';
     doc.setFontSize(legend2Size);
     while (doc.getTextWidth(legend2Text) > (largeBoxWidth - 10) && legend2Size > 10) {

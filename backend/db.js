@@ -106,7 +106,8 @@ module.exports = {
         ci.price_amount AS catalog_price,
         ci.current_quantity AS catalog_stock,
         ci.loyalty_description AS catalog_desc,
-        pb.unidades_bulto AS unidades_bulto
+        pb.unidades_bulto AS unidades_bulto,
+        pb.tipo_bulto AS tipo_bulto
       FROM commercial_actions ca
       LEFT JOIN catalog_items ci ON ci.item_id = TRIM(ca.codigo)
       LEFT JOIN product_bultos pb ON pb.codigo = TRIM(ca.codigo)
@@ -131,6 +132,8 @@ module.exports = {
       row.unidades_bulto = row.unidades_bulto !== null && row.unidades_bulto !== undefined
         ? parseInt(row.unidades_bulto, 10)
         : null;
+      const rawTipo = row.tipo_bulto ? String(row.tipo_bulto).toUpperCase() : null;
+      row.tipo_bulto = rawTipo === 'PACK' || rawTipo === 'CAJA' ? rawTipo : null;
       delete row.catalog_price;
       delete row.catalog_stock;
       delete row.catalog_desc;
@@ -241,32 +244,36 @@ module.exports = {
     await pool.query(query, [description, codigo]);
   },
 
-  upsertProductBulto: async (codigo, unidadesBulto) => {
+  upsertProductBulto: async (codigo, unidadesBulto, tipoBulto = null) => {
     const cleanCode = String(codigo || '').trim();
     if (!cleanCode) {
       throw new Error('El código de producto es obligatorio.');
     }
 
+    const rawTipo = tipoBulto !== null && tipoBulto !== undefined ? String(tipoBulto).trim().toUpperCase() : '';
+    const cleanTipo = rawTipo === 'PACK' ? 'PACK' : (rawTipo === 'CAJA' ? 'CAJA' : null);
+
     if (unidadesBulto === null || unidadesBulto === undefined || unidadesBulto === '') {
       await pool.query('DELETE FROM product_bultos WHERE codigo = $1', [cleanCode]);
-      return { codigo: cleanCode, unidades_bulto: null };
+      return { codigo: cleanCode, unidades_bulto: null, tipo_bulto: null };
     }
 
     const parsed = parseInt(String(unidadesBulto), 10);
     if (isNaN(parsed) || parsed < 2) {
       await pool.query('DELETE FROM product_bultos WHERE codigo = $1', [cleanCode]);
-      return { codigo: cleanCode, unidades_bulto: null };
+      return { codigo: cleanCode, unidades_bulto: null, tipo_bulto: null };
     }
 
     await pool.query(
-      `INSERT INTO product_bultos (codigo, unidades_bulto, updated_at)
-       VALUES ($1, $2, CURRENT_TIMESTAMP)
+      `INSERT INTO product_bultos (codigo, unidades_bulto, tipo_bulto, updated_at)
+       VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
        ON CONFLICT (codigo) DO UPDATE SET
          unidades_bulto = EXCLUDED.unidades_bulto,
+         tipo_bulto = COALESCE(EXCLUDED.tipo_bulto, product_bultos.tipo_bulto),
          updated_at = CURRENT_TIMESTAMP`,
-      [cleanCode, parsed]
+      [cleanCode, parsed, cleanTipo]
     );
-    return { codigo: cleanCode, unidades_bulto: parsed };
+    return { codigo: cleanCode, unidades_bulto: parsed, tipo_bulto: cleanTipo || 'CAJA' };
   },
 
   clearAll: async () => {

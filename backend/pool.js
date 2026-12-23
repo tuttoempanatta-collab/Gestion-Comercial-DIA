@@ -157,9 +157,11 @@ async function getActivePool() {
         CREATE TABLE IF NOT EXISTS product_bultos (
           codigo TEXT PRIMARY KEY,
           unidades_bulto INTEGER NOT NULL,
+          tipo_bulto TEXT,
           updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
         );
 
+        ALTER TABLE product_bultos ADD COLUMN IF NOT EXISTS tipo_bulto TEXT;
         ALTER TABLE commercial_actions ADD COLUMN IF NOT EXISTS precio_final TEXT;
         CREATE INDEX IF NOT EXISTS idx_ca_codigo ON commercial_actions(codigo);
         CREATE INDEX IF NOT EXISTS idx_ca_extraction ON commercial_actions(extraction_id);
@@ -257,6 +259,7 @@ async function getActivePool() {
     CREATE TABLE IF NOT EXISTS product_bultos (
       codigo TEXT PRIMARY KEY,
       unidades_bulto INTEGER NOT NULL,
+      tipo_bulto TEXT,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     
@@ -272,6 +275,13 @@ async function getActivePool() {
   if (!hasPrecioFinal) {
     db.exec('ALTER TABLE commercial_actions ADD COLUMN precio_final TEXT');
     console.log('[Database] SQLite: Added column precio_final to commercial_actions');
+  }
+
+  const bultoColumns = db.pragma('table_info(product_bultos)');
+  const hasTipoBulto = bultoColumns.some(col => col.name === 'tipo_bulto');
+  if (!hasTipoBulto) {
+    db.exec('ALTER TABLE product_bultos ADD COLUMN tipo_bulto TEXT');
+    console.log('[Database] SQLite: Added column tipo_bulto to product_bultos');
   }
 
   db.exec(`

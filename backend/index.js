@@ -435,7 +435,7 @@ app.put('/api/data/:id', async (req, res) => {
     const result = await pool.query(query, params);
 
     if (req.body.unidades_bulto !== undefined && codigo) {
-      await upsertProductBulto(codigo, req.body.unidades_bulto);
+      await upsertProductBulto(codigo, req.body.unidades_bulto, req.body.tipo_bulto);
     }
 
     if (result.rowCount > 0) {
@@ -449,12 +449,12 @@ app.put('/api/data/:id', async (req, res) => {
   }
 });
 
-// Save or clear individual box/bulto quantity for a product code
+// Save or clear individual box/pack quantity and type for a product code
 app.put('/api/products/:codigo/bulto', async (req, res) => {
   const { codigo } = req.params;
-  const { unidades_bulto } = req.body || {};
+  const { unidades_bulto, tipo_bulto } = req.body || {};
   try {
-    const result = await upsertProductBulto(codigo, unidades_bulto);
+    const result = await upsertProductBulto(codigo, unidades_bulto, tipo_bulto);
     res.json({ ok: true, ...result });
   } catch (err) {
     const status = err.message && err.message.includes('obligatorio') ? 400 : 500;

@@ -1,3 +1,5 @@
+export type BultoType = 'PACK' | 'CAJA';
+
 export interface WalletPromo {
   id: string;
   name: string;
@@ -22,11 +24,12 @@ export interface BoxPricingResult {
   belowMinPurchase: boolean;
   boxFinalPrice: number;
   unitFinalPrice: number;
+  promoSubLabel: string;
+  promoMinUnitsWarning?: number;
 }
 
-export function getBultoLabel(articulo?: string | null): 'PACK' | 'CAJA' {
-  const text = String(articulo || '');
-  return /\blatas?\b|473\s*ml/i.test(text) ? 'PACK' : 'CAJA';
+export function getBultoLabel(tipoBulto?: string | null): BultoType {
+  return String(tipoBulto || '').trim().toUpperCase() === 'PACK' ? 'PACK' : 'CAJA';
 }
 
 export function parsePriceNumber(priceStr: string | number | null | undefined): number {
@@ -67,6 +70,8 @@ export function calculateBoxPricing(
   let paidUnits = units;
   let freeUnits = 0;
   let boxOfferPrice = boxNormalPrice;
+  let promoSubLabel = '';
+  let promoMinUnitsWarning: number | undefined;
 
   if (
     manualUnitFinalPrice !== null &&
@@ -80,28 +85,57 @@ export function calculateBoxPricing(
     const nxmMatch = text.match(/(\d+)\s*x\s*(\d+)/);
     const secMatch = text.match(/2d[oa]\s+al\s+(\d+)/);
     const pctMatch = text.match(/(\d+)\s*%/);
-    const fixedMatch = text.match(/llevando\s+\d+[:\s]+\$?\s*(\d+(?:[.,]\d+)?)/);
+    const fixedMatch = text.match(/llevando\s+(\d+)[:\s]+\$?\s*(\d+(?:[.,]\d+)?)/);
+    const llevandoOnlyMatch = text.match(/llevando\s+(\d+)/);
 
     if (nxmMatch) {
       const n = Math.max(1, parseInt(nxmMatch[1], 10));
       const m = Math.max(0, parseInt(nxmMatch[2], 10));
-      const fullGroups = Math.floor(units / n);
-      const rem = units % n;
-      paidUnits = fullGroups * m + rem;
-      freeUnits = Math.max(0, units - paidUnits);
-      boxOfferPrice = paidUnits * unitNormalPrice;
+      if (units < n) {
+        promoMinUnitsWarning = n;
+        paidUnits = units;
+        freeUnits = 0;
+        boxOfferPrice = boxNormalPrice;
+      } else {
+        const fullGroups = Math.floor(units / n);
+        const rem = units % n;
+        paidUnits = fullGroups * m + rem;
+        freeUnits = Math.max(0, units - paidUnits);
+        boxOfferPrice = paidUnits * unitNormalPrice;
+        if (freeUnits > 0) {
+          promoSubLabel = `PAGÁS ${paidUnits} · LLEVÁS ${units}`;
+        }
+      }
     } else if (secMatch) {
       const discount = parseInt(secMatch[1], 10);
-      const pairs = Math.floor(units / 2);
-      const rem = units % 2;
-      boxOfferPrice =
-        pairs * unitNormalPrice * (2 - discount / 100) + rem * unitNormalPrice;
+      if (units < 2) {
+        promoMinUnitsWarning = 2;
+        boxOfferPrice = boxNormalPrice;
+      } else {
+        const pairs = Math.floor(units / 2);
+        const rem = units % 2;
+        boxOfferPrice =
+          pairs * unitNormalPrice * (2 - discount / 100) + rem * unitNormalPrice;
+        promoSubLabel = `2da UNIDAD AL ${discount}%`;
+      }
     } else if (pctMatch) {
       const discount = parseInt(pctMatch[1], 10);
       boxOfferPrice = unitNormalPrice * (1 - discount / 100) * units;
+      promoSubLabel = `${discount}% DE DESCUENTO`;
     } else if (fixedMatch) {
-      const fixedUnit = parsePriceNumber(fixedMatch[1]);
-      boxOfferPrice = fixedUnit * units;
+      const minUnits = Math.max(1, parseInt(fixedMatch[1], 10));
+      const fixedUnit = parsePriceNumber(fixedMatch[2]);
+      if (units < minUnits) {
+        promoMinUnitsWarning = minUnits;
+        boxOfferPrice = boxNormalPrice;
+      } else {
+        boxOfferPrice = fixedUnit * units;
+      }
+    } else if (llevandoOnlyMatch) {
+      const minUnits = Math.max(1, parseInt(llevandoOnlyMatch[1], 10));
+      if (units < minUnits) {
+        promoMinUnitsWarning = minUnits;
+      }
     }
   }
 
@@ -134,6 +168,8 @@ export function calculateBoxPricing(
       belowMinPurchase,
       boxFinalPrice,
       unitFinalPrice,
+      promoSubLabel,
+      promoMinUnitsWarning,
     };
   }
 
@@ -151,5 +187,7 @@ export function calculateBoxPricing(
     belowMinPurchase: false,
     boxFinalPrice: boxOfferPrice,
     unitFinalPrice: unitOfferPrice,
+    promoSubLabel,
+    promoMinUnitsWarning,
   };
 }

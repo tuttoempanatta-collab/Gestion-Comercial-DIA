@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Search, FileSpreadsheet, FileJson, FileText, Calendar, Filter, Printer, Package, PackageX, Trash2, X, Download, Check, Pencil, ArrowUpDown, ArrowUp, ArrowDown, Copy, RefreshCw, Loader2 } from 'lucide-react'
 import { generatePosters, PosterData } from '@/lib/posterGenerator'
-import { calculateBoxPricing, getBultoLabel, parsePriceNumber, WalletPromo } from '@/lib/bultoPricing'
+import { BultoType, calculateBoxPricing, getBultoLabel, parsePriceNumber, WalletPromo } from '@/lib/bultoPricing'
 import { Smartphone, CreditCard, Wallet, Info } from 'lucide-react'
 import { API_URL } from '@/lib/api'
 
@@ -103,7 +103,7 @@ export default function DataPage() {
   const [showOutOfStock, setShowOutOfStock] = useState(true)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null)
   const [posterMode, setPosterMode] = useState<'unit' | 'box'>('unit')
-  const [bultoDrafts, setBultoDrafts] = useState<Record<string, string>>({})
+  const [bultoDrafts, setBultoDrafts] = useState<Record<string, { pack?: string; caja?: string }>>({})
   const [savingBultoCode, setSavingBultoCode] = useState<string | null>(null)
   const [savedBultoCode, setSavedBultoCode] = useState<string | null>(null)
   const [previewSummary, setPreviewSummary] = useState<{ boxCount: number; unitCount: number } | null>(null)
@@ -815,33 +815,45 @@ export default function DataPage() {
     });
   };
 
-  const getEffectiveBultoUnits = (item: any): number => {
+  const getEffectiveBulto = (item: any): { units: number; type: BultoType } => {
     const cleanCode = String(item?.codigo || '').trim();
-    if (cleanCode && bultoDrafts[cleanCode] !== undefined) {
-      const draftParsed = parseInt(String(bultoDrafts[cleanCode]).trim(), 10);
-      return !isNaN(draftParsed) && draftParsed >= 2 ? draftParsed : 0;
+    const draft = cleanCode ? bultoDrafts[cleanCode] : undefined;
+    if (draft?.pack !== undefined) {
+      const p = parseInt(String(draft.pack).trim(), 10);
+      if (!isNaN(p) && p >= 2) return { units: p, type: 'PACK' };
+    }
+    if (draft?.caja !== undefined) {
+      const c = parseInt(String(draft.caja).trim(), 10);
+      if (!isNaN(c) && c >= 2) return { units: c, type: 'CAJA' };
     }
     const dbUnits = Number(item?.unidades_bulto) || 0;
-    return dbUnits >= 2 ? dbUnits : 0;
+    if (dbUnits >= 2) {
+      return { units: dbUnits, type: getBultoLabel(item?.tipo_bulto) };
+    }
+    return { units: 0, type: 'CAJA' };
   };
 
-  const handleSaveBulto = async (codigo: string, rawValue: string) => {
+  const handleSaveBulto = async (codigo: string, nextValue: number | null, nextType: BultoType | null) => {
     const cleanCode = String(codigo || '').trim();
     if (!cleanCode) return;
 
-    const trimmed = String(rawValue ?? '').trim();
-    const parsed = trimmed === '' ? null : parseInt(trimmed, 10);
-    const nextValue = parsed !== null && !isNaN(parsed) && parsed >= 2 ? parsed : null;
+    const normalizedType = nextValue !== null && nextValue >= 2 ? (nextType || 'CAJA') : null;
+    const normalizedUnits = nextValue !== null && nextValue >= 2 ? nextValue : null;
 
     const previousData = [...data];
     setData(prev =>
       prev.map(item =>
         String(item.codigo || '').trim() === cleanCode
-          ? { ...item, unidades_bulto: nextValue }
+          ? { ...item, unidades_bulto: normalizedUnits, tipo_bulto: normalizedType }
           : item
       )
     );
-    if (nextValue !== null && nextValue >= 2) {
+    setBultoDrafts(prev => {
+      const copy = { ...prev };
+      delete copy[cleanCode];
+      return copy;
+    });
+    if (normalizedUnits !== null && normalizedUnits >= 2) {
       setPosterMode('box');
     }
 
@@ -850,17 +862,12 @@ export default function DataPage() {
       const res = await fetch(API_URL(`/api/products/${encodeURIComponent(cleanCode)}/bulto`), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ unidades_bulto: nextValue }),
+        body: JSON.stringify({ unidades_bulto: normalizedUnits, tipo_bulto: normalizedType }),
       });
       if (!res.ok) {
         const errText = await res.text();
         throw new Error(errText || `HTTP ${res.status}`);
       }
-      setBultoDrafts(prev => {
-        const copy = { ...prev };
-        delete copy[cleanCode];
-        return copy;
-      });
       setSavedBultoCode(cleanCode);
       setTimeout(() => {
         setSavedBultoCode(curr => (curr === cleanCode ? null : curr));
@@ -871,6 +878,42 @@ export default function DataPage() {
     } finally {
       setSavingBultoCode(curr => (curr === cleanCode ? null : curr));
     }
+  };
+
+  const commitBultoColumn = (row: any, columnType: BultoType) => {
+    const cleanCode = String(row?.codigo || '').trim();
+    if (!cleanCode) return;
+    const draftKey = columnType === 'PACK' ? 'pack' : 'caja';
+    const rawDraft = bultoDrafts[cleanCode]?.[draftKey];
+    if (rawDraft === undefined) return;
+
+    const trimmed = String(rawDraft).trim();
+    const parsed = trimmed === '' ? null : parseInt(trimmed, 10);
+    const validUnits = parsed !== null && !isNaN(parsed) && parsed >= 2 ? parsed : null;
+
+    const savedUnits = Number(row?.unidades_bulto) || 0;
+    const savedType: BultoType | null = savedUnits >= 2 ? getBultoLabel(row?.tipo_bulto) : null;
+
+    if (validUnits === null) {
+      if (savedType === columnType) {
+        handleSaveBulto(cleanCode, null, null);
+      } else {
+        setBultoDrafts(prev => {
+          const entry = { ...(prev[cleanCode] || {}) };
+          delete entry[draftKey];
+          const copy = { ...prev };
+          if (Object.keys(entry).length === 0) {
+            delete copy[cleanCode];
+          } else {
+            copy[cleanCode] = entry;
+          }
+          return copy;
+        });
+      }
+      return;
+    }
+
+    handleSaveBulto(cleanCode, validUnits, columnType);
   };
 
   const buildPosterItems = (mode: 'unit' | 'box'): { items: PosterData[]; boxCount: number; unitCount: number } => {
@@ -888,13 +931,13 @@ export default function DataPage() {
           ? manualUnitVal
           : calculateFinalPrice(item.precio_fidelizado, item.combo);
       const isLlevandoCombo = (item.combo || '').toLowerCase().includes('llevando');
-      const bultoUnits = getEffectiveBultoUnits(item);
+      const effectiveBulto = getEffectiveBulto(item);
 
-      if (mode === 'box' && bultoUnits >= 2) {
+      if (mode === 'box' && effectiveBulto.units >= 2) {
         const boxInfo = calculateBoxPricing(
           item.precio_fidelizado,
           item.combo,
-          bultoUnits,
+          effectiveBulto.units,
           manualUnitVal,
           selectedPromo
         );
@@ -923,6 +966,8 @@ export default function DataPage() {
           boxUnitOfferPrice: boxInfo.unitOfferPrice,
           boxCapApplied: boxInfo.capApplied,
           boxCapAmount: selectedPromo?.maxRebate,
+          boxType: effectiveBulto.type,
+          boxPromoSubtitle: boxInfo.promoSubLabel,
         };
       }
 
@@ -954,7 +999,7 @@ export default function DataPage() {
       mode = overrideMode;
       setPosterMode(overrideMode);
     } else {
-      const hasBoxSelected = data.some(item => selectedIds.has(item.id) && getEffectiveBultoUnits(item) >= 2);
+      const hasBoxSelected = data.some(item => selectedIds.has(item.id) && getEffectiveBulto(item).units >= 2);
       mode = hasBoxSelected ? 'box' : posterMode;
       if (hasBoxSelected && posterMode !== 'box') {
         setPosterMode('box');
@@ -1050,7 +1095,7 @@ export default function DataPage() {
                   Revisa el diseño antes de descargar el PDF final.
                   {posterMode === 'box' && previewSummary && (
                     <span className="ml-2 text-amber-300 font-medium">
-                      ({previewSummary.boxCount} en CAJA{previewSummary.unitCount > 0 ? `, ${previewSummary.unitCount} unitario sin bulto` : ''})
+                      ({previewSummary.boxCount} en Bulto{previewSummary.unitCount > 0 ? `, ${previewSummary.unitCount} unitario sin bulto` : ''})
                     </span>
                   )}
                 </p>
@@ -1079,7 +1124,7 @@ export default function DataPage() {
                       posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    CAJA / Bulto
+                    Bulto (Pack/Caja)
                   </button>
                 </div>
                 <button 
@@ -1229,7 +1274,7 @@ export default function DataPage() {
           </div>
 
           {selectedIds.size > 0 && (() => {
-            const hasSelectedWithBulto = data.some(item => selectedIds.has(item.id) && getEffectiveBultoUnits(item) >= 2);
+            const hasSelectedWithBulto = data.some(item => selectedIds.has(item.id) && getEffectiveBulto(item).units >= 2);
             const showBoxTag = hasSelectedWithBulto && posterMode === 'box';
             return (
               <div className="flex flex-wrap items-center gap-3">
@@ -1249,9 +1294,9 @@ export default function DataPage() {
                     className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
                       posterMode === 'box' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
                     }`}
-                    title="Generar cartelería de bulto cerrado (CAJA) para productos con unidades por caja cargadas"
+                    title="Generar cartelería de bulto cerrado (PACK o CAJA) según la columna cargada"
                   >
-                    CAJA / Bulto
+                    Bulto (Pack/Caja)
                   </button>
                 </div>
                 <button 
@@ -1260,7 +1305,7 @@ export default function DataPage() {
                 >
                   <Printer size={20} />
                   <span className="hidden sm:inline">
-                    Previsualizar {selectedIds.size} Carteles{showBoxTag ? ' (CAJA)' : ''}
+                    Previsualizar {selectedIds.size} Carteles{showBoxTag ? ' (BULTO)' : ''}
                   </span>
                   <span className="sm:hidden">Preview ({selectedIds.size})</span>
                 </button>
@@ -2387,9 +2432,14 @@ export default function DataPage() {
                         )}
                       </th>
 
-                      {/* CAJA / BULTO */}
-                      <th className="px-4 py-4 border-b border-slate-800 select-none whitespace-nowrap" title="Unidades que trae el bulto cerrado (CAJA)">
-                        <span>CAJA (Unid.)</span>
+                      {/* PACK (Unid.) */}
+                      <th className="px-3 py-4 border-b border-slate-800 select-none whitespace-nowrap" title="Unidades que trae el bulto cerrado en formato PACK">
+                        <span className="text-sky-400">PACK (Unid.)</span>
+                      </th>
+
+                      {/* CAJA (Unid.) */}
+                      <th className="px-3 py-4 border-b border-slate-800 select-none whitespace-nowrap" title="Unidades que trae el bulto cerrado en formato CAJA">
+                        <span className="text-amber-400">CAJA (Unid.)</span>
                       </th>
 
                       {/* PRECIO */}
@@ -2557,15 +2607,19 @@ export default function DataPage() {
                         ? manualFinalVal
                         : calculateFinalPrice(row.precio_fidelizado, row.combo);
                       const selectedPromo = PROMOS.find(p => p.id === selectedPromoId);
-                      const bultoUnits = getEffectiveBultoUnits(row);
-                      const boxInfo = bultoUnits >= 2
-                        ? calculateBoxPricing(row.precio_fidelizado, row.combo, bultoUnits, manualFinalVal, selectedPromo)
+                      const effectiveBulto = getEffectiveBulto(row);
+                      const boxInfo = effectiveBulto.units >= 2
+                        ? calculateBoxPricing(row.precio_fidelizado, row.combo, effectiveBulto.units, manualFinalVal, selectedPromo)
                         : null;
                       const cleanCode = String(row.codigo || '').trim();
                       const rawSavedBulto = Number(row.unidades_bulto) || 0;
-                      const draftBultoValue = bultoDrafts[cleanCode] !== undefined
-                        ? bultoDrafts[cleanCode]
-                        : (rawSavedBulto >= 2 ? String(rawSavedBulto) : '');
+                      const savedBultoType: BultoType | null = rawSavedBulto >= 2 ? getBultoLabel(row.tipo_bulto) : null;
+                      const draftPackValue = bultoDrafts[cleanCode]?.pack !== undefined
+                        ? bultoDrafts[cleanCode].pack!
+                        : (savedBultoType === 'PACK' ? String(rawSavedBulto) : '');
+                      const draftCajaValue = bultoDrafts[cleanCode]?.caja !== undefined
+                        ? bultoDrafts[cleanCode].caja!
+                        : (savedBultoType === 'CAJA' ? String(rawSavedBulto) : '');
                       const isSelected = selectedIds.has(row.id);
                       const outOfStock = row.stock <= 0;
                       const isEditing = editingId === row.id;
@@ -2661,35 +2715,74 @@ export default function DataPage() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-4" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center gap-1.5">
+                          <td className="px-3 py-4" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1">
                               <input
                                 type="number"
                                 min="2"
                                 max="999"
-                                placeholder="ej. 6"
-                                value={draftBultoValue}
+                                placeholder="Pack"
+                                value={draftPackValue}
                                 onChange={(e) => {
                                   const val = e.target.value;
-                                  setBultoDrafts(prev => ({ ...prev, [cleanCode]: val }));
+                                  setBultoDrafts(prev => ({
+                                    ...prev,
+                                    [cleanCode]: { ...(prev[cleanCode] || {}), pack: val }
+                                  }));
                                 }}
-                                onBlur={() => {
-                                  if (bultoDrafts[cleanCode] !== undefined) {
-                                    handleSaveBulto(cleanCode, bultoDrafts[cleanCode]);
-                                  }
-                                }}
+                                onBlur={() => commitBultoColumn(row, 'PACK')}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {
                                     e.currentTarget.blur();
                                   }
                                 }}
-                                className="w-16 bg-slate-900 border border-slate-700 hover:border-amber-500/50 focus:border-amber-400 rounded-md px-2 py-1 text-xs text-amber-300 font-mono text-center focus:outline-none transition-colors"
-                                title="Cantidad de unidades que trae la CAJA / bulto cerrado"
+                                className={`w-16 bg-slate-900 rounded-md px-2 py-1 text-xs font-mono text-center focus:outline-none transition-colors ${
+                                  savedBultoType === 'PACK'
+                                    ? 'border border-sky-500/70 text-sky-300'
+                                    : 'border border-slate-700 hover:border-sky-500/50 focus:border-sky-400 text-sky-200'
+                                }`}
+                                title="Ingresar unidades si el producto viene en PACK"
                               />
-                              {savingBultoCode === cleanCode && (
+                              {savingBultoCode === cleanCode && effectiveBulto.type === 'PACK' && (
+                                <Loader2 size={12} className="animate-spin text-sky-400 shrink-0" />
+                              )}
+                              {savedBultoCode === cleanCode && savedBultoType === 'PACK' && (
+                                <Check size={12} className="text-emerald-400 shrink-0" />
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-4" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min="2"
+                                max="999"
+                                placeholder="Caja"
+                                value={draftCajaValue}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setBultoDrafts(prev => ({
+                                    ...prev,
+                                    [cleanCode]: { ...(prev[cleanCode] || {}), caja: val }
+                                  }));
+                                }}
+                                onBlur={() => commitBultoColumn(row, 'CAJA')}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
+                                className={`w-16 bg-slate-900 rounded-md px-2 py-1 text-xs font-mono text-center focus:outline-none transition-colors ${
+                                  savedBultoType === 'CAJA'
+                                    ? 'border border-amber-500/70 text-amber-300'
+                                    : 'border border-slate-700 hover:border-amber-500/50 focus:border-amber-400 text-amber-200'
+                                }`}
+                                title="Ingresar unidades si el producto viene en CAJA"
+                              />
+                              {savingBultoCode === cleanCode && effectiveBulto.type === 'CAJA' && (
                                 <Loader2 size={12} className="animate-spin text-amber-400 shrink-0" />
                               )}
-                              {savedBultoCode === cleanCode && (
+                              {savedBultoCode === cleanCode && savedBultoType === 'CAJA' && (
                                 <Check size={12} className="text-emerald-400 shrink-0" />
                               )}
                             </div>
@@ -2747,10 +2840,15 @@ export default function DataPage() {
                                   </div>
                                   {boxInfo && (
                                     <div className="flex flex-col gap-0.5 mt-0.5 pt-1 border-t border-slate-800/70">
-                                      <span className="text-[10px] text-amber-300 font-semibold whitespace-nowrap">
-                                        {getBultoLabel(row.articulo)} x{boxInfo.units}: {formatCurrency(boxInfo.boxOfferPrice)}
+                                      <span className={`text-[10px] font-semibold whitespace-nowrap ${effectiveBulto.type === 'PACK' ? 'text-sky-300' : 'text-amber-300'}`}>
+                                        {effectiveBulto.type} x{boxInfo.units}: {formatCurrency(boxInfo.boxOfferPrice)}
                                         {boxInfo.freeUnits > 0 ? ` (${boxInfo.paidUnits}+${boxInfo.freeUnits})` : ''}
                                       </span>
+                                      {boxInfo.promoMinUnitsWarning && (
+                                        <span className="text-[9px] bg-rose-500/10 text-rose-300 px-1 rounded w-fit">
+                                          Mín. {boxInfo.promoMinUnitsWarning} un.
+                                        </span>
+                                      )}
                                       {boxInfo.hasWallet && selectedPromo && (
                                         <span className="text-[10px] text-emerald-300 font-bold whitespace-nowrap">
                                           {selectedPromo.name}: {formatCurrency(boxInfo.boxFinalPrice)} ({formatCurrency(boxInfo.unitFinalPrice)} c/u)
@@ -2819,7 +2917,7 @@ export default function DataPage() {
                       )
                     }) : (
                       <tr>
-                        <td colSpan={10} className="px-6 py-16 text-center text-slate-600">
+                        <td colSpan={11} className="px-6 py-16 text-center text-slate-600">
                           {isLoadingData ? (
                             <div className="flex flex-col items-center gap-3 py-6">
                               <Loader2 size={36} className="animate-spin text-red-500" />
