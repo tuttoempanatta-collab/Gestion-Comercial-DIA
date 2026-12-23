@@ -73,7 +73,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       // 1. NxM Combos (e.g. 3X2, 2X1, 4X3): requiredUnits = N (first digit)
       requiredUnits = parseInt(nxmMatch[1]);
       comboNumber = `${nxmMatch[1]}X${nxmMatch[2]}`;
-      subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : `LLEVANDO ${nxmMatch[1]}`;
+      subCombo = `LLEVANDO ${nxmMatch[1]}`;
     } else if (is2do) {
       // 2. 2da / 2do Combos (e.g. 2DO AL 50%, 2DO AL 70%, 2DA UNIDAD): ALWAYS requiredUnits = 2
       requiredUnits = 2;
@@ -81,10 +81,10 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : '2da UNIDAD';
+        subCombo = '2da UNIDAD';
       } else {
         comboNumber = '2da';
-        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : 'UNIDAD';
+        subCombo = 'UNIDAD';
       }
     } else if (isLlevandoCombo) {
       // 3. LLEVANDO Combos: ONLY category where manualUnits / user override is allowed
@@ -96,9 +96,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       } else {
         requiredUnits = 1;
       }
-      subCombo = isBoxPoster
-        ? `${bultoLabel} X${item.boxUnits}`
-        : `${requiredUnits} UNIDAD${requiredUnits === 1 ? '' : 'ES'}`;
+      subCombo = `${requiredUnits} UNIDAD${requiredUnits === 1 ? '' : 'ES'}`;
     } else if (text.includes('%')) {
       // 4. Simple Percentage Combos (e.g. 25%, 40%, 15%, 50% without 2do): individual promo, requiredUnits = 0
       requiredUnits = 0;
@@ -106,7 +104,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       if (pctMatch) {
         comboNumber = pctMatch[1];
         comboSymbol = pctMatch[2];
-        subCombo = isBoxPoster ? `${bultoLabel} X${item.boxUnits}` : 'DESCUENTO';
+        subCombo = 'DESCUENTO';
       }
     } else {
       // 5. Fallback combo
@@ -144,7 +142,7 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
     
     const smallBoxCenterX = headerStartX + (smallBoxWidth / 2);
     
-    if (comboNumber === 'LLEVANDO' && !isBoxPoster) {
+    if (comboNumber === 'LLEVANDO') {
       // Special vertical layout: [LLEVANDO] [2] [UNIDADES]
       const numVal = parseInt(subCombo.split(' ')[0]);
       const unitText = numVal === 1 ? 'UNIDAD' : 'UNIDADES';
@@ -186,14 +184,19 @@ export const generatePosters = (items: PosterData[], previewOnly: boolean = fals
       const comboStartX = smallBoxCenterX - (totalComboWidth / 2);
       
       doc.setFontSize(numSize);
-      doc.text(comboNumber, comboStartX, isBoxPoster && subCombo ? 83 : 85); 
+      doc.text(comboNumber, comboStartX, 85); 
       if (comboSymbol) {
         doc.setFontSize(symSize);
-        doc.text(comboSymbol, comboStartX + numWidth + 1, isBoxPoster && subCombo ? 83 : 85);
+        doc.text(comboSymbol, comboStartX + numWidth + 1, 85);
       }
       if (subCombo) {
-        doc.setFontSize(isBoxPoster ? 13 : 16);
-        doc.text(subCombo, smallBoxCenterX, isBoxPoster ? 91 : 92, { align: 'center' });
+        let subFontSize = 16;
+        doc.setFontSize(subFontSize);
+        while (doc.getTextWidth(subCombo) > 46 && subFontSize > 10) {
+          subFontSize -= 0.5;
+          doc.setFontSize(subFontSize);
+        }
+        doc.text(subCombo, smallBoxCenterX, 92, { align: 'center' });
       }
     }
 
